@@ -129,3 +129,11 @@ dmypy.json
 .pyre/
 .idea/
 .pypirc
+/.codex/
+/.vscode/mcp.json
+/.vscode/settings.json
+/.mcp_memory/
+/.opencode/
+/.claude/
+/.agents/
+/.github/skills/

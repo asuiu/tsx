@@ -2,7 +2,7 @@ name: tsx-package-build
 
 on:
   push:
-    branches: ['**']
+    branches: [master]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -43,12 +43,12 @@ jobs:
       - name: Record omitted Windows ARM64 build
         if: matrix.platform == 'windows-arm64'
         shell: bash
-        run: echo 'CPython 3.10 Windows ARM64 is omitted because NumPy has no compatible wheel.' >> "$GITHUB_STEP_SUMMARY"
+        run: echo 'The Windows ARM64 wheel matrix starts at CPython 3.13.' >> "$GITHUB_STEP_SUMMARY"
       - name: Build and test installed wheels
-        uses: pypa/cibuildwheel@v4.4.0
+        uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
         env:
           CIBW_ARCHS: ${{ matrix.arch }}
-      - uses: actions/upload-artifact@v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tsx-dist-${{ matrix.platform }}
           path: wheelhouse/*.whl
@@ -66,11 +66,11 @@ jobs:
           python-version: '3.12'
       - name: Check Python syntax and undefined names
         run: |
-          python -m pip install flake8
+          python -m pip install 'pip>=25.1' flake8
           python -m flake8 setup.py tsx tests tools/check_installed_tsx.py --select E9,F63,F7,F82
       - name: Build the source distribution and rebuild a wheel from it
         run: |
-          python -m pip install build==1.6.1
+          python -m pip install --group build
           python -m build --outdir "$RUNNER_TEMP/tsx-dist"
       - name: Check release tag against the distribution version
         if: github.ref_type == 'tag'
@@ -90,7 +90,8 @@ jobs:
           python -m venv tsx-native-venv
           tsx-native-venv/bin/python -m pip install tsx-dist/*.whl
           tsx-native-venv/bin/python -I "$GITHUB_WORKSPACE/tools/check_installed_tsx.py" native
-          tsx-native-venv/bin/python -m pip install 'pydantic>=2,<3'
+          tsx-native-venv/bin/python -m pip install 'pip>=25.1'
+          tsx-native-venv/bin/python -m pip install --group "$GITHUB_WORKSPACE/pyproject.toml:test"
           tsx-native-venv/bin/python -I -m unittest discover -s tsx-tests -v
       - name: Test the installed Python fallback
         run: |
@@ -99,13 +100,19 @@ jobs:
           python -m venv tsx-fallback-venv
           tsx-fallback-venv/bin/python -m pip install tsx-fallback/*.whl
           tsx-fallback-venv/bin/python -I "$GITHUB_WORKSPACE/tools/check_installed_tsx.py" fallback
-          tsx-fallback-venv/bin/python -m pip install 'pydantic>=2,<3' coverage
+          tsx-fallback-venv/bin/python -m pip install 'pip>=25.1'
+          tsx-fallback-venv/bin/python -m pip install --group "$GITHUB_WORKSPACE/pyproject.toml:test" coverage
           tsx-fallback-venv/bin/python -I -m coverage run --branch -m unittest discover -s tsx-tests -v
           tsx-fallback-venv/bin/python -m coverage report
-      - uses: actions/upload-artifact@v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tsx-dist-sdist
           path: ${{ runner.temp }}/tsx-dist/*.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tsx-dist-fallback
+          path: ${{ runner.temp }}/tsx-fallback/*.whl
           if-no-files-found: error
 
   pcc-wheel:

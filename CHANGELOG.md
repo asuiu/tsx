@@ -3,7 +3,11 @@
 ## 0.4.0
 
 - Added `parse_iso_ns`, `parse_iso_us`, `parse_iso_ms`, and `parse_iso_s` for integer Unix timestamps.
-- Added a CPython extension for common ISO timestamps, with Python fallback for other inputs. The extension also accelerates exact `iTSns` construction from supported strings.
+- Added `parse_iso_ns_strict` for timestamp strings that must include `Z` or a signed numeric UTC offset.
+- Added a CPython extension for common ISO timestamps, with Python fallback for other inputs. The public `iTSns` class inherits its native constructor and keeps its Python timestamp methods.
+- Made exact `iTS`, `iTSms`, `iTSus` and `iTSns` instances compact by removing their instance dictionaries. Store arbitrary attributes separately or on a Python subclass.
+- Preserved type and value when exchanging new protocol 0–5 pickles between native and fallback builds. Historical protocol 0 and 1 `iTSns` pickles require migration before using the native build.
+- Raised the minimum Python version to 3.12.
 - Added platform wheels for Linux, macOS, and Windows, including free-threaded CPython 3.14 and 3.15. GitHub Actions tests the installed distributions before publishing through PyPI Trusted Publishing.
 
 ## 0.3.4

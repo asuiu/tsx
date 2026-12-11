@@ -9,20 +9,20 @@ __author__ = "ASU"
 import pickle
 import sys
 import unittest
-from _decimal import Decimal
-from datetime import datetime, timezone, date, timedelta
-from time import time, localtime, strftime, time_ns
+from datetime import date, datetime, timedelta, timezone
+from time import localtime, strftime, time, time_ns
 from typing import Type
 from unittest import TestCase
 from unittest.mock import patch
 
 import numpy as np
 import pytz
+from _decimal import Decimal
 from dateutil import tz
 from pydantic import BaseModel
 
-from tsx import TS, TSMsec, iTS, iTSms, iTSus, iTSns, TSInterval
-from tsx.ts import dTS, BaseTS
+from tsx import TS, TSInterval, TSMsec, iTS, iTSms, iTSns, iTSus
+from tsx.ts import BaseTS, dTS
 
 
 def run_test_from_iso(self: TestCase, cls: Type[BaseTS]):
@@ -87,7 +87,7 @@ class TestTS(TestCase):
 
     def test_now(self):
         ts_ns = 1_000_000_123_456_789
-        with patch('tsx.ts.time_ns', return_value=ts_ns):
+        with patch("tsx.ts.time_ns", return_value=ts_ns):
             ts = TS.now()
         rounded_ts_ns = round(ts * 1e9)
         self.assertEqual(rounded_ts_ns, ts_ns)
@@ -194,9 +194,9 @@ class TestTS(TestCase):
 
     def test_to_str(self):
         ts = TS(ts=self.INT_BASE_TS)
-        self.assertEqual(str(ts), '2018-02-28T22:00:00Z')
+        self.assertEqual(str(ts), "2018-02-28T22:00:00Z")
         float_ts = TS(ts=self.FLOAT_MS_TS)
-        self.assertEqual(str(float_ts), '2018-02-28T22:00:00.123856Z')
+        self.assertEqual(str(float_ts), "2018-02-28T22:00:00.123856Z")
 
     def test_input_float_rounds(self):
         # round down
@@ -238,25 +238,25 @@ class TestTS(TestCase):
         self.assertEqual(ts, self.INT_BASE_MS_TS / 1000)
 
     def test_convert_from_infinite_dates(self):
-        ts = TS('9999-12-31T23:59:59.999999Z')
+        ts = TS("9999-12-31T23:59:59.999999Z")
         self.assertEqual(ts, 253402300799.999999)
 
-        ts = TS('9999-12-31')
+        ts = TS("9999-12-31")
         self.assertEqual(ts, 253402214400.0)
 
     def test_as_dt_infinite_dates(self):
-        ts = TS('9999-12-31')
+        ts = TS("9999-12-31")
         self.assertEqual(ts.as_dt(), datetime(9999, 12, 31, tzinfo=timezone.utc))
 
-        ts = TS('9999-12-31T23:59:59')
+        ts = TS("9999-12-31T23:59:59")
         self.assertEqual(ts.as_dt(), datetime(9999, 12, 31, 23, 59, 59, tzinfo=timezone.utc))
 
     def test_str_infinite_dates(self):
-        ts = TS('9999-12-31')
-        self.assertEqual(str(ts), '9999-12-31T00:00:00Z')
+        ts = TS("9999-12-31")
+        self.assertEqual(str(ts), "9999-12-31T00:00:00Z")
 
-        ts = TS('9999-12-31T23:59:59')
-        self.assertEqual(str(ts), '9999-12-31T23:59:59Z')
+        ts = TS("9999-12-31T23:59:59")
+        self.assertEqual(str(ts), "9999-12-31T23:59:59Z")
 
     def test_math_ops(self):
         ts = TS(ts=1519855200)
@@ -800,7 +800,7 @@ class Test_iTS(TestCase):
 
     def test_str(self):
         ts = iTS(ts=TestTS.INT_BASE_TS)
-        self.assertEqual(str(ts), '2018-02-28T22:00:00Z')
+        self.assertEqual(str(ts), "2018-02-28T22:00:00Z")
 
     def test_pydantic_validator(self):
         class TestModel(BaseModel):
@@ -861,38 +861,12 @@ class Test_dTS(TestCase):
             dTS(object())
 
     def test_timedelta_compatible_component_interface(self):
-        delta = dTS(
-            days=1,
-            seconds=2,
-            microseconds=3,
-            milliseconds=4,
-            minutes=5,
-            hours=6,
-            weeks=1,
-            months=2,
-            years=1,
-        )
-        fixed_delta = timedelta(
-            days=1,
-            seconds=2,
-            microseconds=3,
-            milliseconds=4,
-            minutes=5,
-            hours=6,
-            weeks=1,
-        )
+        delta = dTS(days=1, seconds=2, microseconds=3, milliseconds=4, minutes=5, hours=6, weeks=1, months=2, years=1)
+        fixed_delta = timedelta(days=1, seconds=2, microseconds=3, milliseconds=4, minutes=5, hours=6, weeks=1)
 
         self.assertEqual(delta._months, 14)
-        self.assertEqual(
-            delta._delta_ns,
-            (fixed_delta.days * 86_400 + fixed_delta.seconds) * 1_000_000_000
-            + fixed_delta.microseconds * 1_000,
-        )
-        self.assertEqual(dTS(fixed_delta), dTS(
-            days=fixed_delta.days,
-            seconds=fixed_delta.seconds,
-            microseconds=fixed_delta.microseconds,
-        ))
+        self.assertEqual(delta._delta_ns, (fixed_delta.days * 86_400 + fixed_delta.seconds) * 1_000_000_000 + fixed_delta.microseconds * 1_000)
+        self.assertEqual(dTS(fixed_delta), dTS(days=fixed_delta.days, seconds=fixed_delta.seconds, microseconds=fixed_delta.microseconds))
         self.assertEqual(dTS(seconds=0.1), dTS(100, unit="ms"))
         self.assertEqual(dTS(), dTS(0))
         self.assertEqual(dTS("1us"), dTS(microseconds=1))
@@ -1000,7 +974,7 @@ class Test_dTS(TestCase):
         self.assertEqual(ts_minus, TS("2020-02-28T00:00:00.123456Z"))
 
     def test_encode_decode(self):
-        dts = dTS(5 * 60 * 1_000_000_000, unit='ns')
+        dts = dTS(5 * 60 * 1_000_000_000, unit="ns")
         self.assertEqual(str(dts), "5m")
         dts = dTS(60000, "ms")
         self.assertEqual(str(dts), "1m")
@@ -1024,10 +998,10 @@ class Test_dTS(TestCase):
         self.assertEqual(str(dts), "13M")
 
     def test_equality(self):
-        dts = dTS(5 * 60 * 1_000_000_000, unit='ns')
+        dts = dTS(5 * 60 * 1_000_000_000, unit="ns")
         self.assertEqual(dts, dTS("5m"))
         self.assertEqual(dts, dTS("300000ms"))
-        self.assertEqual(dTS('2Y'), dTS("24M"))
+        self.assertEqual(dTS("2Y"), dTS("24M"))
 
         self.assertNotEqual(dts, dTS("300001ms"))
 
@@ -1222,7 +1196,7 @@ class Test_iTSus(TestCase):
         self.assertEqual("20251007-131121.098321", its.iso_basic(use_zulu=False))
 
     def test_itsus_ms_regression(self):
-        """ ensures that when the ts has ms precision, we don't add float imprecision/add extra digits when converting to ns """
+        """ensures that when the ts has ms precision, we don't add float imprecision/add extra digits when converting to ns"""
         its_us = iTSus("2025-09-08T02:17:29.981", utc=False)
         dt = datetime.fromisoformat("2025-09-08T02:17:29.981")
         self.assertEqual(dt.timestamp(), its_us.timestamp())
@@ -1365,7 +1339,7 @@ class Test_iTSns(TestCase):
         self.assertIn(a, str(e.exception))
 
     def test_itsns_ms_regression(self):
-        """ ensures that when the ts has ms precision, we don't add float imprecision/add extra digits when converting to ns """
+        """ensures that when the ts has ms precision, we don't add float imprecision/add extra digits when converting to ns"""
         its_ns = iTSns("2025-09-08T02:17:29.981", utc=False)
         dt = datetime.fromisoformat("2025-09-08T02:17:29.981")
         self.assertEqual(dt.timestamp(), its_ns.timestamp())
@@ -1500,9 +1474,9 @@ class Test_iTSns(TestCase):
     def test_isoformat(self):
         ts = iTSns(ts=1519855200123456789)
         self.assertEqual(ts.isoformat(), "2018-02-28T22:00:00.123456789Z")
-        self.assertEqual(ts.isoformat(sep=' '), "2018-02-28 22:00:00.123456789Z")
-        self.assertEqual(ts.isoformat(sep='T', timespec='microseconds'), "2018-02-28T22:00:00.123457Z")
-        self.assertEqual(ts.isoformat(sep='T', timespec='seconds'), "2018-02-28T22:00:00Z")
+        self.assertEqual(ts.isoformat(sep=" "), "2018-02-28 22:00:00.123456789Z")
+        self.assertEqual(ts.isoformat(sep="T", timespec="microseconds"), "2018-02-28T22:00:00.123457Z")
+        self.assertEqual(ts.isoformat(sep="T", timespec="seconds"), "2018-02-28T22:00:00Z")
 
     def test_now(self):
         now_ts = iTSns.now()
@@ -1544,30 +1518,30 @@ class TestTimedeltaOps(TestCase):
     # Test data for parametrized tests
     TIMEDELTA_TEST_CASES = [
         # (timedelta_kwargs, description)
-        ({'days': 1}, 'single_day'),
-        ({'days': -1}, 'negative_day'),
-        ({'days': 1.5}, 'fractional_days'),
-        ({'seconds': 1}, 'single_second'),
-        ({'seconds': -1}, 'negative_second'),
-        ({'seconds': 1.5}, 'fractional_seconds'),
-        ({'seconds': 0.001}, 'millisecond_precision'),
-        ({'seconds': 0.000001}, 'microsecond_precision'),
-        ({'milliseconds': 1}, 'single_millisecond'),
-        ({'milliseconds': -1}, 'negative_millisecond'),
-        ({'milliseconds': 1.5}, 'fractional_milliseconds'),
-        ({'microseconds': 1}, 'single_microsecond'),
-        ({'microseconds': -1}, 'negative_microsecond'),
-        ({'microseconds': 1.5}, 'fractional_microseconds'),
-        ({'hours': 1}, 'single_hour'),
-        ({'hours': -1}, 'negative_hour'),
-        ({'minutes': 1}, 'single_minute'),
-        ({'minutes': -1}, 'negative_minute'),
-        ({'weeks': 1}, 'single_week'),
-        ({'weeks': -1}, 'negative_week'),
+        ({"days": 1}, "single_day"),
+        ({"days": -1}, "negative_day"),
+        ({"days": 1.5}, "fractional_days"),
+        ({"seconds": 1}, "single_second"),
+        ({"seconds": -1}, "negative_second"),
+        ({"seconds": 1.5}, "fractional_seconds"),
+        ({"seconds": 0.001}, "millisecond_precision"),
+        ({"seconds": 0.000001}, "microsecond_precision"),
+        ({"milliseconds": 1}, "single_millisecond"),
+        ({"milliseconds": -1}, "negative_millisecond"),
+        ({"milliseconds": 1.5}, "fractional_milliseconds"),
+        ({"microseconds": 1}, "single_microsecond"),
+        ({"microseconds": -1}, "negative_microsecond"),
+        ({"microseconds": 1.5}, "fractional_microseconds"),
+        ({"hours": 1}, "single_hour"),
+        ({"hours": -1}, "negative_hour"),
+        ({"minutes": 1}, "single_minute"),
+        ({"minutes": -1}, "negative_minute"),
+        ({"weeks": 1}, "single_week"),
+        ({"weeks": -1}, "negative_week"),
         # Complex combinations
-        ({'days': 1, 'hours': 2, 'minutes': 3, 'seconds': 4.5}, 'complex_positive'),
-        ({'days': -1, 'hours': -2, 'minutes': -3, 'seconds': -4.5}, 'complex_negative'),
-        ({'days': 1, 'seconds': -3600}, 'mixed_signs'),
+        ({"days": 1, "hours": 2, "minutes": 3, "seconds": 4.5}, "complex_positive"),
+        ({"days": -1, "hours": -2, "minutes": -3, "seconds": -4.5}, "complex_negative"),
+        ({"days": 1, "seconds": -3600}, "mixed_signs"),
     ]
 
     def _test_ts_arithmetic_parametrized(self, ts_class, base_value, test_cases):
@@ -1576,11 +1550,11 @@ class TestTimedeltaOps(TestCase):
 
         # Define precision expectations for each timestamp class
         precision_config = {
-            TS:    {'places': 9, 'tolerance': 0},  # Float precision
-            iTS:   {'places': 0, 'tolerance': 0.5},  # Second precision (±0.5s rounding)
-            iTSms: {'places': 3, 'tolerance': 0.001},  # Millisecond precision (±1ms for fractional rounding)
-            iTSus: {'places': 6, 'tolerance': 0.000001},  # Microsecond precision (±1μs for fractional rounding)
-            iTSns: {'places': 6, 'tolerance': 0.000001},  # Nanosecond precision limited by timedelta's microsecond resolution + float precision
+            TS: {"places": 9, "tolerance": 0},  # Float precision
+            iTS: {"places": 0, "tolerance": 0.5},  # Second precision (±0.5s rounding)
+            iTSms: {"places": 3, "tolerance": 0.001},  # Millisecond precision (±1ms for fractional rounding)
+            iTSus: {"places": 6, "tolerance": 0.000001},  # Microsecond precision (±1μs for fractional rounding)
+            iTSns: {"places": 6, "tolerance": 0.000001},  # Nanosecond precision limited by timedelta's microsecond resolution + float precision
         }
 
         config = precision_config[ts_class]
@@ -1601,13 +1575,20 @@ class TestTimedeltaOps(TestCase):
 
                 if ts_class == TS:
                     # Float-based: expect high precision
-                    self.assertAlmostEqual(actual_seconds, expected_seconds, places=config['places'],
-                                           msg=f"Time correctness failed for {description}: expected {expected_seconds}, got {actual_seconds}")
+                    self.assertAlmostEqual(
+                        actual_seconds,
+                        expected_seconds,
+                        places=config["places"],
+                        msg=f"Time correctness failed for {description}: expected {expected_seconds}, got {actual_seconds}",
+                    )
                 else:
                     # Integer-based: account for rounding to class precision
                     diff = abs(actual_seconds - expected_seconds)
-                    self.assertLessEqual(diff, config['tolerance'],
-                                         msg=f"Time correctness failed for {description}: expected {expected_seconds}, got {actual_seconds}, diff {diff} > tolerance {config['tolerance']}")
+                    self.assertLessEqual(
+                        diff,
+                        config["tolerance"],
+                        msg=f"Time correctness failed for {description}: expected {expected_seconds}, got {actual_seconds}, diff {diff} > tolerance {config['tolerance']}",
+                    )
 
                 # Test reverse addition
                 result_radd = td + base
@@ -1623,12 +1604,10 @@ class TestTimedeltaOps(TestCase):
                 actual_sub_seconds = float(result_sub.timestamp())
 
                 if ts_class == TS:
-                    self.assertAlmostEqual(actual_sub_seconds, expected_sub_seconds, places=config['places'],
-                                           msg=f"Subtraction correctness failed for {description}")
+                    self.assertAlmostEqual(actual_sub_seconds, expected_sub_seconds, places=config["places"], msg=f"Subtraction correctness failed for {description}")
                 else:
                     diff_sub = abs(actual_sub_seconds - expected_sub_seconds)
-                    self.assertLessEqual(diff_sub, config['tolerance'],
-                                         msg=f"Subtraction correctness failed for {description}: diff {diff_sub} > tolerance {config['tolerance']}")
+                    self.assertLessEqual(diff_sub, config["tolerance"], msg=f"Subtraction correctness failed for {description}: diff {diff_sub} > tolerance {config['tolerance']}")
 
                 # Test reverse subtraction
                 result_rsub = td - base
@@ -1636,12 +1615,10 @@ class TestTimedeltaOps(TestCase):
 
                 # Verify arithmetic consistency: (base + td) - td == base
                 if ts_class in [TS]:  # Float-based classes
-                    self.assertAlmostEqual(float((base + td) - td), float(base), places=9,
-                                           msg=f"Arithmetic consistency failed for {description}")
+                    self.assertAlmostEqual(float((base + td) - td), float(base), places=9, msg=f"Arithmetic consistency failed for {description}")
                 else:  # Integer-based classes - allow for rounding differences
                     diff = abs(int((base + td) - td) - int(base))
-                    self.assertLessEqual(diff, 1,
-                                         msg=f"Arithmetic consistency failed for {description} (diff: {diff})")
+                    self.assertLessEqual(diff, 1, msg=f"Arithmetic consistency failed for {description} (diff: {diff})")
 
     def test_TS_timedelta_comprehensive(self):
         """Comprehensive parametrized tests for TS class."""
@@ -1766,15 +1743,7 @@ class TestTimedeltaOps(TestCase):
         self.assertEqual(result, base)
 
         # Test complex combination
-        td_complex = timedelta(
-            weeks=1,
-            days=2,
-            hours=3,
-            minutes=4,
-            seconds=5,
-            milliseconds=6,
-            microseconds=7
-        )
+        td_complex = timedelta(weeks=1, days=2, hours=3, minutes=4, seconds=5, milliseconds=6, microseconds=7)
 
         result = base + td_complex
         self.assertIsInstance(result, TS)
@@ -2109,10 +2078,7 @@ class TestTSInterval(TestCase):
     def test_dts_arithmetic_with_all_integer_timestamp_precisions(self):
         for cls in (iTS, iTSms, iTSus, iTSns):
             with self.subTest(cls=cls.__name__):
-                interval = TSInterval(
-                    cls("2026-08-17T00:00:00.123456789Z"),
-                    cls("2026-08-18T00:00:00.123456789Z"),
-                )
+                interval = TSInterval(cls("2026-08-17T00:00:00.123456789Z"), cls("2026-08-18T00:00:00.123456789Z"))
 
                 shifted = interval.shift(dTS("7d"))
                 self.assertEqual(shifted.start, cls("2026-08-24T00:00:00.123456789Z"))
@@ -2226,10 +2192,7 @@ class TestTSInterval(TestCase):
 
     def test_gap_to_overlapping(self):
         """Test gap calculation for overlapping intervals"""
-        overlap_interval = TSInterval(
-            TS(float(self.ts1) + 43200),  # Half way through interval1
-            self.ts3
-        )
+        overlap_interval = TSInterval(TS(float(self.ts1) + 43200), self.ts3)  # Half way through interval1
         gap = self.interval1.gap_to(overlap_interval)
         # Overlap is 43200 seconds (half day)
         self.assertEqual(gap, -43200.0)
@@ -2327,21 +2290,14 @@ class TestTSInterval(TestCase):
         shifted = expanded.shift(dTS("2d"))
 
         # Check that it moved forward by 2 days
-        self.assertAlmostEqual(
-            float(shifted.start),
-            float(expanded.start) + 86400 * 2,
-            places=6
-        )
+        self.assertAlmostEqual(float(shifted.start), float(expanded.start) + 86400 * 2, places=6)
 
     def test_multiple_intervals_operations(self):
         """Test operations with multiple intervals"""
         intervals = [self.interval1, self.interval2]
 
         # Find overlapping intervals
-        test_interval = TSInterval(
-            TS(float(self.ts1) + 43200),  # Halfway through interval1
-            TS(float(self.ts2) + 43200)  # Halfway through interval2
-        )
+        test_interval = TSInterval(TS(float(self.ts1) + 43200), TS(float(self.ts2) + 43200))  # Halfway through interval1  # Halfway through interval2
 
         overlapping = [i for i in intervals if i.overlaps(test_interval)]
         self.assertEqual(len(overlapping), 2)

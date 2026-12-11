@@ -9,48 +9,53 @@ __author__ = "ASU"
 
 import math
 import re
-import sys
 import warnings
-from abc import ABC, abstractmethod, ABCMeta
-from datetime import datetime, timezone, timedelta, date, time, tzinfo as dt_tzinfo
+from abc import ABC, ABCMeta, abstractmethod
+from copyreg import __newobj__, __newobj_ex__
+from datetime import date, datetime, time, timedelta, timezone
+from datetime import tzinfo as dt_tzinfo
 from functools import total_ordering
-from numbers import Integral, Real, Number
+from inspect import Parameter, Signature
+from numbers import Integral, Number, Real
+from operator import index
 from time import time_ns
-from typing import Union, Optional, Tuple, Any, Type
+from typing import Any, Literal, Optional, Self, SupportsIndex, Tuple, Type, Union, override
 
 try:
-    from typing import Self, Literal, override
+    from pydantic_core.core_schema import general_plain_validator_function as pydantic_general_plain_validator_function
 except ImportError:
-    from typing_extensions import Literal, Self, override
 
-try:
-    from pydantic_core.core_schema import (general_plain_validator_function as pydantic_general_plain_validator_function)
-except ImportError:
     def __func_raising(*args, **kwargs):
         raise ImportError("pydantic V2 is not installed")
-
 
     pydantic_general_plain_validator_function = __func_raising
 
 import numpy as np
 import pytz
-from aicodesign import ai_draft
 from dateutil import parser as date_util_parser
 from dateutil.relativedelta import relativedelta
 
 try:
-    from ._iso_native import parse_tsns as _parse_iso_tsns_native
+    from ._timestamp_native import _parse_timestamp as _parse_iso_tsns_native
+    from ._timestamp_native import _reconstruct_timestamp as _reconstruct_timestamp_native
+    from ._timestamp_native import _TimestampConstructor
 except ModuleNotFoundError as e:
-    if e.name != f"{__package__}._iso_native":
+    if e.name != f"{__package__}._timestamp_native":
         raise
     _parse_iso_tsns_native = None
+    _reconstruct_timestamp_native = None
 
-if sys.version_info >= (3, 11):
-    DEFAULT_ISO_PARSER = datetime.fromisoformat
-else:
-    import ciso8601
+    class _TimestampConstructor(int):
+        __slots__ = ()
 
-    DEFAULT_ISO_PARSER = ciso8601.parse_datetime
+        def __new__(cls, ts: Union[int, float, str], utc: bool = True):
+            # The public subclass supplies the constructor resolver.
+            # pylint: disable-next=no-member
+            value, passthrough = cls._resolve_constructor_value(ts, utc)
+            return value if passthrough else int.__new__(cls, value)
+
+
+DEFAULT_ISO_PARSER = datetime.fromisoformat
 
 FIRST_MONDAY_TS = 345600
 DAY_SEC = 24 * 3600
@@ -73,34 +78,35 @@ class dTS:
     It can be used to represent a delta in months, like 1M, 2M, 3M, etc.
     It can be used to represent a delta in years, like 1Y, 2Y, 3Y, etc.
     """
+
     PATTERN_RE = re.compile(r"^(-?\d+)(ms|us|ns|s|m|h|d|w|M|Y)$")
     NS_BY_UNIT = {
-        'w':  7 * 24 * 60 * 60 * 1_000_000_000,
-        'd':  24 * 60 * 60 * 1_000_000_000,
-        'h':  60 * 60 * 1_000_000_000,
-        'm':  60 * 1_000_000_000,
-        's':  1_000_000_000,
-        'ms': 1_000_000,
-        'us': 1_000,
-        'ns': 1,
+        "w": 7 * 24 * 60 * 60 * 1_000_000_000,
+        "d": 24 * 60 * 60 * 1_000_000_000,
+        "h": 60 * 60 * 1_000_000_000,
+        "m": 60 * 1_000_000_000,
+        "s": 1_000_000_000,
+        "ms": 1_000_000,
+        "us": 1_000,
+        "ns": 1,
     }
 
     __slots__ = ("_delta_ns", "_months")
 
     def __new__(
-            cls,
-            delta: Union[str, Number, timedelta] = _DTS_MISSING,
-            unit: Optional[Literal['Y', 'M', 'w', 'd', 'h', 'm', 's', 'ms', 'us', 'ns']] = None,
-            *,
-            days: Union[int, float] = 0,
-            seconds: Union[int, float] = 0,
-            microseconds: Union[int, float] = 0,
-            milliseconds: Union[int, float] = 0,
-            minutes: Union[int, float] = 0,
-            hours: Union[int, float] = 0,
-            weeks: Union[int, float] = 0,
-            months: int = 0,
-            years: int = 0,
+        cls,
+        delta: Union[str, Number, timedelta] = _DTS_MISSING,
+        unit: Optional[Literal["Y", "M", "w", "d", "h", "m", "s", "ms", "us", "ns"]] = None,
+        *,
+        days: Union[int, float] = 0,
+        seconds: Union[int, float] = 0,
+        microseconds: Union[int, float] = 0,
+        milliseconds: Union[int, float] = 0,
+        minutes: Union[int, float] = 0,
+        hours: Union[int, float] = 0,
+        weeks: Union[int, float] = 0,
+        months: int = 0,
+        years: int = 0,
     ) -> Self:
         components = (days, seconds, microseconds, milliseconds, minutes, hours, weeks, months, years)
         if delta is not _DTS_MISSING and any(component != 0 for component in components):
@@ -109,18 +115,9 @@ class dTS:
         if delta is _DTS_MISSING:
             if unit is not None:
                 raise TypeError("unit requires a delta value")
-            if (isinstance(months, bool) or not isinstance(months, Integral)
-                    or isinstance(years, bool) or not isinstance(years, Integral)):
+            if isinstance(months, bool) or not isinstance(months, Integral) or isinstance(years, bool) or not isinstance(years, Integral):
                 raise TypeError("months and years must be integers")
-            fixed_delta = timedelta(
-                days=days,
-                seconds=seconds,
-                microseconds=microseconds,
-                milliseconds=milliseconds,
-                minutes=minutes,
-                hours=hours,
-                weeks=weeks,
-            )
+            fixed_delta = timedelta(days=days, seconds=seconds, microseconds=microseconds, milliseconds=milliseconds, minutes=minutes, hours=hours, weeks=weeks)
             delta_ns = cls._timedelta_to_nsec(fixed_delta)
             calendar_months = int(months) + int(years) * 12
         elif isinstance(delta, str):
@@ -217,9 +214,7 @@ class dTS:
                     parts.append(f"{self._delta_ns // ns}{unit}")
                     break
             else:
-                raise RuntimeError(
-                    f"dTS class corrupted: dTS(delta_ns={self._delta_ns}, months={self._months})"
-                )
+                raise RuntimeError(f"dTS class corrupted: dTS(delta_ns={self._delta_ns}, months={self._months})")
         return "+".join(parts)
 
     def __repr__(self) -> str:
@@ -270,6 +265,8 @@ class dTS:
 
 @total_ordering
 class BaseTS(ABC, metaclass=ABCMeta):
+    __slots__ = ()
+
     @classmethod
     def __get_validators__(cls):
         yield cls._pydantic_validator
@@ -282,9 +279,7 @@ class BaseTS(ABC, metaclass=ABCMeta):
             try:
                 return cls(v)
             except Exception:
-                raise TypeError(
-                    f"{repr(v)} of class {type(v)} CAN'T be converted to {cls}"
-                )
+                raise TypeError(f"{repr(v)} of class {type(v)} CAN'T be converted to {cls}")
         raise TypeError(f"{repr(v)} of class {type(v)} CAN'T be converted to {cls}")
 
     @classmethod
@@ -296,9 +291,7 @@ class BaseTS(ABC, metaclass=ABCMeta):
                 try:
                     return cls(value)
                 except Exception:
-                    raise TypeError(
-                        f"{repr(value)} of class {type(value)} CAN'T be converted to {cls}"
-                    )
+                    raise TypeError(f"{repr(value)} of class {type(value)} CAN'T be converted to {cls}")
             raise TypeError(f"{repr(value)} of class {type(value)} CAN'T be converted to {cls}")
 
         return pydantic_general_plain_validator_function(validate_and_convert)
@@ -308,8 +301,9 @@ class BaseTS(ABC, metaclass=ABCMeta):
         return cls.from_parts(y, m, d, hh, mm, ss, ms, us, ns, tzinfo=timezone.utc)
 
     @classmethod
-    def from_parts(cls, y: int, m: int = 1, d: int = 1, hh: int = 0, mm: int = 0, ss: int = 0, ms: int = 0, us: int = 0, ns: int = 0,
-                   tzinfo: dt_tzinfo | str = timezone.utc) -> Self:
+    def from_parts(
+        cls, y: int, m: int = 1, d: int = 1, hh: int = 0, mm: int = 0, ss: int = 0, ms: int = 0, us: int = 0, ns: int = 0, tzinfo: dt_tzinfo | str = timezone.utc
+    ) -> Self:
         total_us = ms * 1000 + us
         if isinstance(tzinfo, str):
             tzinfo = pytz.timezone(tzinfo)
@@ -325,7 +319,6 @@ class BaseTS(ABC, metaclass=ABCMeta):
         return cls(dt)
 
     @classmethod
-    @ai_draft("gpt-6.2-sol", show_warning=False)
     def timestamp_from_iso(cls, ts: str, utc: bool = True) -> float:
         """
         Attention: if timestamp has TZ info, it will ignore the utc parameter
@@ -335,12 +328,11 @@ class BaseTS(ABC, metaclass=ABCMeta):
         return BaseTS._parse_iso_datetime(ts, utc).timestamp()
 
     @staticmethod
-    @ai_draft("gpt-6.2-sol", show_warning=False)
     def _parse_iso_datetime(ts: str, utc: bool) -> datetime:
         try:
             dt = DEFAULT_ISO_PARSER(ts)
         except ValueError:
-            if ts.endswith('Z'):
+            if ts.endswith("Z"):
                 ts = ts[:-1]
                 utc = True
             ts = ts.replace("-", "")
@@ -364,7 +356,7 @@ class BaseTS(ABC, metaclass=ABCMeta):
             dt = DEFAULT_ISO_PARSER(ts)
         except ValueError:
             stripped_ts = ts.replace("-", "")
-            if stripped_ts.endswith('Z'):
+            if stripped_ts.endswith("Z"):
                 stripped_ts = stripped_ts[:-1]
                 utc = True
 
@@ -386,7 +378,7 @@ class BaseTS(ABC, metaclass=ABCMeta):
             if utc:
                 dt = dt.astimezone(timezone.utc)
         d_dt = dt - EPOCH_DT_UTC
-        total_us = ((d_dt.days * 86400 + d_dt.seconds) * 10 ** 6 + d_dt.microseconds)
+        total_us = (d_dt.days * 86400 + d_dt.seconds) * 10**6 + d_dt.microseconds
         return total_us
 
     @classmethod
@@ -419,12 +411,7 @@ class BaseTS(ABC, metaclass=ABCMeta):
         raise ValueError(f"Invalid precision: {prec}")
 
     @classmethod
-    def _parse_to_float(
-            cls,
-            ts: Union[int, float, str, datetime, date],
-            prec: Literal["s", "ms", "us", "ns"],
-            utc: bool = True,
-    ) -> float:
+    def _parse_to_float(cls, ts: Union[int, float, str, datetime, date], prec: Literal["s", "ms", "us", "ns"], utc: bool = True) -> float:
         if isinstance(ts, str):
             if prec == "ns" and iTSns.RE_NS_ISO.match(ts):
                 return iTSns.ns_timestamp_from_iso(ts, utc) / 1e9
@@ -501,7 +488,7 @@ class BaseTS(ABC, metaclass=ABCMeta):
         """
         return datetime.fromtimestamp(self.timestamp(), tz=None).astimezone()
 
-    def isoformat(self, sep='T', timespec='auto') -> str:
+    def isoformat(self, sep="T", timespec="auto") -> str:
         """
         Return a string representing the date and time in ISO 8601 format:
             YYYY-MM-DDTHH:MM:SS.ffffff, if microsecond is not 0
@@ -648,7 +635,7 @@ class BaseTS(ABC, metaclass=ABCMeta):
     def __repr__(self) -> str:
         return f"{self.__class__.__name__}({self.isoformat()!r})"
 
-    def __eq__(self, o: Union[Number, Self, object],/) -> bool:
+    def __eq__(self, o: Union[Number, Self, object], /) -> bool:
         if isinstance(o, BaseTS):
             # we assume microsecond precision for TS since the float doesn't have enough precision for more
             return int.__eq__(self.as_nsec(), o.as_nsec())
@@ -656,10 +643,10 @@ class BaseTS(ABC, metaclass=ABCMeta):
             return abs(float(self) - o) < 1e-6
         return False
 
-    def __ne__(self, o: Union[Number, Self, object],/) -> bool:
+    def __ne__(self, o: Union[Number, Self, object], /) -> bool:
         return not self.__eq__(o)
 
-    def __lt__(self, o: Union[Number, Self, object],/) -> bool:
+    def __lt__(self, o: Union[Number, Self, object], /) -> bool:
         if isinstance(o, BaseTS):
             return int.__lt__(self.as_nsec(), o.as_nsec())
         return False
@@ -712,19 +699,14 @@ class TS(BaseTS, float):
         float_val = cls.timestamp_from_iso(ts, utc)
         return cls(float_val, prec="s")
 
-    def __new__(
-            cls,
-            ts: Union[int, float, str],
-            prec: Literal["s", "ms", "us", "ns"] = "s",
-            utc: bool = True,
-    ):
+    def __new__(cls, ts: Union[int, float, str], prec: Literal["s", "ms", "us", "ns"] = "s", utc: bool = True):
         if isinstance(ts, TS):
             return ts
         float_val = cls._parse_to_float(ts, prec, utc)
         return float.__new__(cls, float_val)
 
     def __init__(self, *args, **kwargs) -> None:
-        """ This empty method is required by static analysis tools/IDEs to work properly for auto-completion """
+        """This empty method is required by static analysis tools/IDEs to work properly for auto-completion"""
         pass
 
     def timestamp(self) -> "TS":
@@ -807,9 +789,7 @@ class TS(BaseTS, float):
         """
         ms_unit = round(unit * 1000)
         if ms_unit < 1:
-            raise ValueError(
-                f"Invalid unit for flooring. It should be multiple of milliseconds: {unit}"
-            )
+            raise ValueError(f"Invalid unit for flooring. It should be multiple of milliseconds: {unit}")
         self_ms = self * 1000
         return TS(math.floor(self_ms / ms_unit) * ms_unit / 1000)
 
@@ -820,9 +800,7 @@ class TS(BaseTS, float):
         """
         ms_unit = round(unit * 1000)
         if ms_unit < 1:
-            raise ValueError(
-                f"Invalid unit for ceiling. It should be multiple of milliseconds: {unit}"
-            )
+            raise ValueError(f"Invalid unit for ceiling. It should be multiple of milliseconds: {unit}")
         self_ms = self * 1000
         return TS(math.ceil(self_ms / ms_unit) * ms_unit / 1000)
 
@@ -865,7 +843,7 @@ class TS(BaseTS, float):
 
     def __sub__(self, x: Union[float, dTS, timedelta]) -> "TS":
         if isinstance(x, dTS):
-            return TS(x._sub(self.as_nsec()), prec='ns')
+            return TS(x._sub(self.as_nsec()), prec="ns")
         if isinstance(x, timedelta):
             return TS(float(self) - x.total_seconds())
         return TS(float.__sub__(self, x))
@@ -903,6 +881,8 @@ class TSInterval:
     """
 
     __slots__ = ("_start", "_end")
+    _start: BaseTS
+    _end: BaseTS
 
     def __init__(self, start: BaseTS, end: BaseTS):
         """
@@ -927,7 +907,7 @@ class TSInterval:
         object.__setattr__(self, name, value)
 
     @classmethod
-    def from_year(cls, year: int, tz: dt_tzinfo | str = timezone.utc, dtype:Optional[Type[BaseTS]]=None) -> "TSInterval":
+    def from_year(cls, year: int, tz: dt_tzinfo | str = timezone.utc, dtype: Optional[Type[BaseTS]] = None) -> "TSInterval":
         """
         Create an interval covering the full calendar year in the requested timezone (defaults to UTC).
         """
@@ -1181,6 +1161,8 @@ class TSInterval:
 
 
 class iBaseTS(BaseTS, int):
+    __slots__ = ()
+
     UNITS_IN_SEC: int
     UNITS_IN_MS: int
     UNITS_IN_US: int
@@ -1191,8 +1173,9 @@ class iBaseTS(BaseTS, int):
 
     @override
     @classmethod
-    def from_parts(cls, y: int, m: int = 1, d: int = 1, hh: int = 0, mm: int = 0, ss: int = 0, ms: int = 0, us: int = 0, ns: int = 0,
-                   tzinfo: dt_tzinfo | str = timezone.utc) -> Self:
+    def from_parts(
+        cls, y: int, m: int = 1, d: int = 1, hh: int = 0, mm: int = 0, ss: int = 0, ms: int = 0, us: int = 0, ns: int = 0, tzinfo: dt_tzinfo | str = timezone.utc
+    ) -> Self:
         if isinstance(tzinfo, str):
             tzinfo = pytz.timezone(tzinfo)
             naive_dt = datetime(y, m, d, hh, mm, ss, 0)
@@ -1258,13 +1241,11 @@ class iBaseTS(BaseTS, int):
         """Convert nanoseconds to this class' precision with exact half-even rounding."""
         quotient, remainder = divmod(ts_ns, cls.NANOS_PER_UNIT)
         doubled_remainder = remainder * 2
-        if doubled_remainder > cls.NANOS_PER_UNIT or (
-                doubled_remainder == cls.NANOS_PER_UNIT and quotient % 2
-        ):
+        if doubled_remainder > cls.NANOS_PER_UNIT or (doubled_remainder == cls.NANOS_PER_UNIT and quotient % 2):
             quotient += 1
         return cls(quotient)
 
-    def __add__(self, x: int|Number|dTS|timedelta|Self,/) -> Self:
+    def __add__(self, x: int | Number | dTS | timedelta | Self, /) -> Self:
         if isinstance(x, dTS):
             return type(self)._from_nsec(x._add(int(self.as_nsec())))
         if isinstance(x, timedelta):
@@ -1272,7 +1253,7 @@ class iBaseTS(BaseTS, int):
             return type(self)(int(self) + delta_units)
         return type(self)(int(self) + x)
 
-    def __radd__(self, x: int|Number|dTS|timedelta|Self,/) -> Self:
+    def __radd__(self, x: int | Number | dTS | timedelta | Self, /) -> Self:
         if isinstance(x, dTS):
             return self.__add__(x)
         if isinstance(x, timedelta):
@@ -1280,7 +1261,7 @@ class iBaseTS(BaseTS, int):
             return type(self)(delta_units + int(self))
         return type(self)(x + int(self))
 
-    def __sub__(self, x: int|Number|dTS|timedelta|Self,/) -> Self:
+    def __sub__(self, x: int | Number | dTS | timedelta | Self, /) -> Self:
         if isinstance(x, dTS):
             return type(self)._from_nsec(x._sub(int(self.as_nsec())))
         if isinstance(x, timedelta):
@@ -1289,28 +1270,28 @@ class iBaseTS(BaseTS, int):
         d = int(self) - x
         return type(self)(d)
 
-    def __rsub__(self, x: int|Number|timedelta|Self,/) -> Self:
+    def __rsub__(self, x: int | Number | timedelta | Self, /) -> Self:
         if isinstance(x, timedelta):
             delta_units = round(x.total_seconds() * self.UNITS_IN_SEC)
             return type(self)(delta_units - int(self))
         d = x - int(self)
         return type(self)(d)
 
-    def __lt__(self, o: int|Number|BaseTS|Self,/) -> bool:
+    def __lt__(self, o: int | Number | BaseTS | Self, /) -> bool:
         if isinstance(o, BaseTS):
             return int.__lt__(self.as_nsec(), o.as_nsec())
         if isinstance(o, Number):
             return int(self) < o
         return False
 
-    def __eq__(self, o: int|Number|BaseTS|Self,/) -> bool:
+    def __eq__(self, o: int | Number | BaseTS | Self, /) -> bool:
         if isinstance(o, BaseTS):
             return int.__eq__(self.as_nsec(), o.as_nsec())
         if isinstance(o, Number):
             return int.__eq__(int(self), o)
         return False
 
-    def __ne__(self, o: int|Number|BaseTS|Self,/) -> bool:
+    def __ne__(self, o: int | Number | BaseTS | Self, /) -> bool:
         return not self.__eq__(o)
 
     def __hash__(self) -> int:
@@ -1325,6 +1306,9 @@ class iTS(iBaseTS):
     It can use local time-zone if utc=False is specified at construction.
     This class is a subclass of int, so it can be used as an int, but it also has some extra methods.
     """
+
+    __slots__ = ()
+
     UNITS_IN_SEC: int = 1
     UNITS_IN_MS = UNITS_IN_SEC // 1_000
     UNITS_IN_US = UNITS_IN_SEC // 1_000_000
@@ -1377,6 +1361,8 @@ class iTSms(iBaseTS):
     It can use local time-zone if utc=False is specified at construction.
     This class is a subclass of int, so it can be used as an int, but it also has some extra methods.
     """
+
+    __slots__ = ()
 
     UNITS_IN_SEC: int = 1_000
     UNITS_IN_MS = UNITS_IN_SEC // 1_000
@@ -1442,6 +1428,9 @@ class iTSus(iBaseTS):
     It can use local time-zone if utc=False is specified at construction.
     This class is a subclass of int, so it can be used as an int, but it also has some extra methods.
     """
+
+    __slots__ = ()
+
     UNITS_IN_SEC = 1_000_000
     UNITS_IN_MS = UNITS_IN_SEC // 1_000
     UNITS_IN_US = UNITS_IN_SEC // 1_000_000
@@ -1504,12 +1493,33 @@ class iTSus(iBaseTS):
         return dt.strftime(f"%Y%m%d{sep}%H%M%S.{us:06d}{zulu_designator}")
 
 
-class iTSns(iBaseTS):
+def _reconstruct_timestamp(cls: type["iTSns"], value: int) -> "iTSns":
+    if _reconstruct_timestamp_native is not None:
+        return _reconstruct_timestamp_native(cls, value)
+    return int.__new__(cls, value)
+
+
+class _TimestampSignature:
+    _signature = Signature(
+        (Parameter("ts", Parameter.POSITIONAL_OR_KEYWORD, annotation=Union[int, float, str]), Parameter("utc", Parameter.POSITIONAL_OR_KEYWORD, default=True, annotation=bool))
+    )
+
+    def __get__(self, _instance: "iTSns | None", cls: type["iTSns"]) -> Signature | None:
+        # Inspect a subclass's own constructor when it customizes construction.
+        if cls.__new__ is iTSns.__new__ and cls.__init__ is iTSns.__init__:
+            return self._signature
+        return None
+
+
+class iTSns(_TimestampConstructor, iBaseTS):
     """
     Represents Unix timestamp in nanoseconds since Epoch, by default in UTC.
     It can use local time-zone if utc=False is specified at construction.
     This class is a subclass of int, so it can be used as an int, but it also has some extra methods.
     """
+
+    __slots__ = ()
+    __signature__ = _TimestampSignature()
 
     UNITS_IN_SEC = 1_000_000_000
     UNITS_IN_MS = UNITS_IN_SEC // 1_000
@@ -1519,34 +1529,71 @@ class iTSns(iBaseTS):
 
     PREC_STR = "ns"
     RE_NS_ISO = re.compile(r".+\d\.\d{7,9}([^0-9].*)?$")
+    _PICKLE_HOOK_MISSING = object()
 
-    @ai_draft("gpt-6.2-sol", show_warning=False)
-    def __new__(cls, ts: Union[int, str], utc: bool = True):
+    def __reduce__(self) -> tuple[object, ...]:
+        # The standard legacy reconstructor calls int.__new__ directly, which rejects our native slot.
+        reduction = _reconstruct_timestamp, (type(self), int(self))
+        state = self.__getstate__()
+        return (*reduction, state) if state else reduction
+
+    def __reduce_ex__(self, protocol: SupportsIndex, /) -> str | tuple[object, ...]:
+        protocol_number = index(protocol)
+        if type(self).__reduce__ is not iTSns.__reduce__:
+            return self.__reduce__()
+        if protocol_number < 2:
+            return iTSns.__reduce__(self)
+
+        # The inherited __reduce_ex__ would use the override above for every protocol.
+        # Keep the new-object recipe and any constructor arguments from the subclass.
+        getnewargs_ex = iTSns._lookup_pickle_hook(self, "__getnewargs_ex__")
+        if getnewargs_ex is iTSns._PICKLE_HOOK_MISSING:
+            args = iTSns._lookup_pickle_hook(self, "__getnewargs__")()
+            kwargs = {}
+        else:
+            result = getnewargs_ex()
+            if not isinstance(result, tuple) or len(result) != 2 or not isinstance(result[1], dict):
+                raise TypeError("__getnewargs_ex__ must return a tuple of arguments and a dict of keyword arguments")
+            args, kwargs = result
+        if not isinstance(args, tuple):
+            raise TypeError("pickle constructor arguments must be a tuple")
+        cls = type(self)
+        if kwargs:
+            return __newobj_ex__, (cls, args, kwargs), self.__getstate__(), None, None
+        return __newobj__, (cls, *args), self.__getstate__(), None, None
+
+    def _lookup_pickle_hook(self, name: str) -> object:
+        # Pickle looks up these special methods on the type, bypassing instance attributes.
+        cls = type(self)
+        for base in type.__getattribute__(cls, "__mro__"):
+            members = type.__getattribute__(base, "__dict__")
+            if name in members:
+                hook = members[name]
+                bind = getattr(type(hook), "__get__", None)
+                return bind(hook, self, cls) if bind is not None else hook
+        return iTSns._PICKLE_HOOK_MISSING
+
+    @classmethod
+    def _resolve_constructor_value(cls, ts: Union[int, float, str], utc: bool) -> tuple[int, bool]:
         if isinstance(ts, iTS):
-            return int.__new__(cls, ts * 1_000_000_000)
+            return ts * 1_000_000_000, False
         if isinstance(ts, iTSms):
-            return int.__new__(cls, ts * 1_000_000)
+            return ts * 1_000_000, False
         if isinstance(ts, iTSus):
-            return int.__new__(cls, ts * 1_000)
+            return ts * 1_000, False
         if isinstance(ts, iTSns):
-            return ts
+            return ts, True
         if isinstance(ts, TS):
-            return ts.as_nsec()
+            return ts.as_nsec(), True
         if isinstance(ts, Integral):
-            return int.__new__(cls, ts)
+            return ts, False
         if isinstance(ts, Number):
-            return int.__new__(cls, round(ts))
+            return round(ts), False
         if isinstance(ts, str):
-            if cls is iTSns and _parse_iso_tsns_native is not None:
-                parsed = _parse_iso_tsns_native(cls, ts, utc)
-                if parsed is not None:
-                    return parsed
             if cls.RE_NS_ISO.match(ts):
-                int_ts = cls.ns_timestamp_from_iso(ts, utc)
-                return int.__new__(cls, int_ts)
+                return cls.ns_timestamp_from_iso(ts, utc), False
 
-        int_val = cls._parse_iso_to_us_ts(ts, utc=utc) * 1_000
-        return int.__new__(cls, int_val)
+        return cls._parse_iso_to_us_ts(ts, utc=utc) * 1_000, False
 
     @classmethod
     def now(cls) -> Self:
@@ -1554,7 +1601,6 @@ class iTSns(iBaseTS):
         return cls(tns)
 
     @classmethod
-    @ai_draft("gpt-6.2-sol", show_warning=False)
     def from_iso(cls, ts: str, utc: bool = True) -> Self:
         """
         Attention: if timestamp has TZ info, it will ignore the utc parameter
@@ -1573,35 +1619,19 @@ class iTSns(iBaseTS):
     def as_nsec(self) -> "iTSns":
         return self
 
-    def isoformat(self, sep='T', timespec="auto") -> str:
-        """
-        Return a string representing the date and time in ISO 8601 format:
-            YYYY-MM-DDTHH:MM:SS.ffffff, if microsecond is not 0
-            YYYY-MM-DDTHH:MM:SS, if microsecond is 0
+    def isoformat(self, sep="T", timespec="auto") -> str:
+        """Format the timestamp as an ISO date and time separated by ``sep``.
 
-        If utcoffset() does not return None, a string is appended, giving the UTC offset:
-            YYYY-MM-DDTHH:MM:SS.ffffff+HH:MM[:SS[.ffffff]], if microsecond is not 0
-            YYYY-MM-DDTHH:MM:SS+HH:MM[:SS[.ffffff]], if microsecond is 0
-
-        - The optional argument sep (default 'T') is a one-character separator, placed between the date and time portions of the result.
-            For example: 2002-12-25T00:00:00-06:39
-
-        The optional argument timespec specifies the number of additional components of the time to include (the default is 'auto'). It can be one of the following:
-            'auto': Same as 'seconds' if microsecond is 0, same as 'microseconds' otherwise.
-            'hours': Include the hour in the two-digit HH format.
-            'minutes': Include hour and minute in HH:MM format.
-            'seconds': Include hour, minute, and second in HH:MM:SS format.
-            'milliseconds': Include full time, but truncate fractional second part to milliseconds. HH:MM:SS.sss format.
-            'microseconds': Include full time in HH:MM:SS.ffffff format.
-
-        Note: Excluded time components are truncated, not rounded.
+        ``auto`` and ``nanoseconds`` emit nine fractional digits and a trailing ``Z``.
+        These forms use NumPy's signed 64-bit nanosecond range. Other timespec values
+        use the base timestamp formatter.
         """
         # Handle nanosecond precision specially since datetime doesn't support it
         if timespec in ("auto", "nanoseconds"):
-            dt = np.datetime64(int(self), 'ns')
+            dt = np.datetime64(int(self), "ns")
             s = str(dt)
-            if sep != 'T':
-                s = s.replace('T', sep)
+            if sep != "T":
+                s = s.replace("T", sep)
             s = s + "Z"
             return s
 

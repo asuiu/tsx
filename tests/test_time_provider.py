@@ -2,20 +2,20 @@ import unittest
 from unittest.mock import patch
 
 from tsx import (
-    iTSBaseProviderMock,
-    iTSmsProviderMock,
-    iTSnsProviderMock,
-    iTSProviderMock,
-    iTSusProviderMock,
-    iTSBaseProvider,
     iTS,
-    iTSProvider,
+    iTSBaseProvider,
+    iTSBaseProviderMock,
     iTSms,
     iTSmsProvider,
+    iTSmsProviderMock,
     iTSns,
     iTSnsProvider,
+    iTSnsProviderMock,
+    iTSProvider,
+    iTSProviderMock,
     iTSus,
     iTSusProvider,
+    iTSusProviderMock,
 )
 from tsx.ts import dTS, iBaseTS
 
@@ -175,13 +175,7 @@ class TestiTSBaseProviderMock(unittest.TestCase):
         clock.sleep(dTS(0, unit="ns"))
         self.assertEqual(clock.now(), iTSns(1_000))
 
-        for sleep_call in (
-            lambda: clock.sleep_ns(-1),
-            lambda: clock.sleep_us(-1),
-            lambda: clock.sleep_ms(-1),
-            lambda: clock.sleep_s(-1),
-            lambda: clock.sleep(dTS(-1, unit="ns")),
-        ):
+        for sleep_call in (lambda: clock.sleep_ns(-1), lambda: clock.sleep_us(-1), lambda: clock.sleep_ms(-1), lambda: clock.sleep_s(-1), lambda: clock.sleep(dTS(-1, unit="ns"))):
             with self.subTest(sleep_call=sleep_call):
                 with self.assertRaises(ValueError):
                     sleep_call()
