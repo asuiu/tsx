@@ -1,0 +1,9 @@
+from typing import Self
+
+from .ts import iTSns
+
+class _TimestampConstructor(int):
+    def __new__(cls, ts: int | float | str, utc: bool = True) -> Self: ...
+
+def _parse_timestamp(cls: type[iTSns], text: str, utc: bool) -> iTSns | None: ...
+def _reconstruct_timestamp(cls: type[iTSns], value: int) -> iTSns: ...

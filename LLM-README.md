@@ -2,11 +2,15 @@
 
 Use this section as a compact, lossless summary of the public API and semantics.
 
+- Requires Python 3.12 or newer.
+
 - Core types
   - TS(float): Unix seconds since Epoch, subclass of float
   - TSMsec(float): TS factory with default prec="ms" during construction
   - iTS(int): integer seconds; iTSms(int): integer milliseconds; iTSus(int): integer microseconds; iTSns(int): integer nanoseconds. All subclass int and BaseTS
-  - All classes share BaseTS helpers (formatting, tz conversions, floor/ceil)
+  - All timestamp classes share BaseTS helpers (formatting, tz conversions, floor/ceil)
+  - Exact iTS, iTSms, iTSus and iTSns instances have no instance dictionary. Arbitrary attribute assignment raises AttributeError and vars() raises TypeError
+  - Keep metadata in a separate object or a Python subclass that provides an instance dictionary
 
 - Construction
   - TS(ts, prec="s", utc=True) where ts ∈ {int|float|str|datetime|date|TS}
@@ -21,6 +25,7 @@ Use this section as a compact, lossless summary of the public API and semantics.
 
 - Formatting and conversion
   - x.isoformat(sep="T", timespec) → ISO string; TS supports standard timespec; iTSns defaults to nanoseconds with trailing Z
+  - iTSns default nanosecond formatting uses NumPy’s signed 64-bit range. The value -(2**63) formats as NaTZ, and values outside the range raise OverflowError in auto or nanoseconds mode
   - x.as_iso, x.as_iso_date, x.as_iso_date_basic, x.as_iso_tz(tzinfo|"Area/City"), x.as_iso_basic
   - x.as_sec()->iTS; x.as_msec()->iTSms; x.as_usec()->iTSus; x.as_nsec()->iTSns (TS only). The deprecated TS.as_ms property exists for backward compatibility.
   - x.as_dt(tz=UTC) returns aware datetime; x.as_local_dt() returns aware local datetime
@@ -41,10 +46,21 @@ Use this section as a compact, lossless summary of the public API and semantics.
 
 - Parsing
   - TS.from_iso(s, utc=True) like constructor but explicit. BaseTS.ns_timestamp_from_iso(s, utc) handles 7‑9 fractional digits; iTSns also parses basic/extended ISO with 7‑9 decimals
-  - Python ≥3.11 uses datetime.fromisoformat; older uses ciso8601 with python‑dateutil fallback
+  - The native CPython build gives iTSns an inherited C++ constructor. Timestamp methods such as iTSns.isoformat remain Python functions. Use iTSns(value) to construct it
+  - The Python parser uses datetime.fromisoformat with python‑dateutil for supported fallback forms
+  - parse_iso_ns/us/ms/s(text, *, utc=True) return plain ints. The coarser functions floor after UTC normalization
+  - parse_iso_ns_strict(text: str) -> int returns Unix nanoseconds and requires Z or a signed numeric UTC offset. Missing offsets raise ValueError
+  - Dot-separated time fractions of up to nine digits retain nanoseconds on supported inputs. Accepted comma-separated or longer time fractions use microsecond precision
+  - The parse_iso_* functions apply accepted fractional UTC offsets to nanosecond precision, truncating offset fractions beyond nine digits
 
 - Timezones
-  - If input has TZ offset/Z → used as provided. If no TZ and utc=True → assume UTC; if utc=False → local timezone
+  - An explicit offset or Z determines the instant. Offsetless input uses UTC by default
+  - With utc=False, the scalar parsers interpret offsetless input in the system's local timezone
+  - With utc=False, the timestamp classes apply their existing timezone rules. Some forms passed to iTSns.from_iso still resolve as UTC
+
+- Serialization
+  - New pickles with protocols 0–5 preserve type and value across native and fallback builds
+  - Historical iTSns pickles using protocols 0 or 1 fail to load in the native build. Historical pickles carrying arbitrary attributes can also fail with the compact types
 
 - Pydantic
   - Pydantic v1: __get_validators__; v2: __get_pydantic_core_schema__ using pydantic‑core

@@ -1,74 +1,158 @@
-# This workflow will install Python dependencies, run tests and lint with a variety of Python versions
-# For more information see: https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-python
-
 name: tsx-package-build
 
 on:
   push:
-    branches: [ $default-branch, master ]
-    paths-ignore:
-      - '**.md'
-      - '**.rst'
+    branches: [master]
+    tags: ['v*']
   pull_request:
-    branches: [ '**' ]
-    paths-ignore:
-      - '**.md'
-      - '**.rst'
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
-  build:
-    runs-on: ${{ matrix.os }}
+  wheels:
+    name: Wheels (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
     strategy:
-      fail-fast: false  # Changed to false to see all failures
+      fail-fast: false
       matrix:
-        os: [ ubuntu-latest, windows-latest, macos-latest, ubuntu-24.04-arm ]
-        python-version: ["3.10", "3.11","3.12", "3.13", "3.14" ]
-
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+            arch: x86_64
+          - platform: linux-aarch64
+            runner: ubuntu-24.04-arm
+            arch: aarch64
+          - platform: macos-x86_64
+            runner: macos-15-intel
+            arch: x86_64
+          - platform: macos-arm64
+            runner: macos-15
+            arch: arm64
+          - platform: windows-amd64
+            runner: windows-2025
+            arch: AMD64
+          - platform: windows-arm64
+            runner: windows-11-arm
+            arch: ARM64
     steps:
-      - uses: actions/checkout@v4
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: ${{ matrix.python-version }}
+          persist-credentials: false
+      - name: Record omitted Windows ARM64 build
+        if: matrix.platform == 'windows-arm64'
+        shell: bash
+        run: echo 'The Windows ARM64 wheel matrix starts at CPython 3.13.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Build and test installed wheels
+        uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
+        env:
+          CIBW_ARCHS: ${{ matrix.arch }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tsx-dist-${{ matrix.platform }}
+          path: wheelhouse/*.whl
+          if-no-files-found: error
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install flake8 pytest coverage
-          python -m pip install -r requirements-dev.txt
-          pip install -e ".[dev]"
-      - name: Lint with flake8
-        run: |
-          # stop the build if there are Python syntax errors or undefined names
-          flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
-          # exit-zero treats all errors as warnings
-          flake8 . --count --exit-zero --max-complexity=20 --max-line-length=160 --statistics
-
-      - name: Run tests with coverage
-        run: |
-          coverage run --branch run_tests.py
-          coverage report
-
-  build-container:
-    runs-on: ubuntu-latest
-    container:
-      image: python:3.12-bullseye
+  sdist:
+    name: Source distribution and Python fallback
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install dependencies in container
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Check Python syntax and undefined names
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install flake8 pytest coverage
-          python -m pip install -r requirements-dev.txt
-          pip install -e ".[dev]"
-
-      - name: Lint with flake8 in container
+          python -m pip install 'pip>=25.1' flake8
+          python -m flake8 setup.py tsx tests tools/check_installed_tsx.py --select E9,F63,F7,F82
+      - name: Build the source distribution and rebuild a wheel from it
         run: |
-          flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
-          flake8 . --count --exit-zero --max-complexity=20 --max-line-length=160 --statistics
-
-      - name: Run tests in container
+          python -m pip install --group build
+          python -m build --outdir "$RUNNER_TEMP/tsx-dist"
+      - name: Check release tag against the distribution version
+        if: github.ref_type == 'tag'
         run: |
-          coverage run --branch run_tests.py
-          coverage report
+          sdist=("$RUNNER_TEMP/tsx-dist"/tsx-*.tar.gz)
+          archive=${sdist[0]##*/}
+          version=${archive#tsx-}
+          version=${version%.tar.gz}
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Release tag must be v$version for $archive."
+            exit 1
+          fi
+      - name: Test the wheel rebuilt from the source distribution
+        run: |
+          cp -R tests "$RUNNER_TEMP/tsx-tests"
+          cd "$RUNNER_TEMP"
+          python -m venv tsx-native-venv
+          tsx-native-venv/bin/python -m pip install tsx-dist/*.whl
+          tsx-native-venv/bin/python -I "$GITHUB_WORKSPACE/tools/check_installed_tsx.py" native
+          tsx-native-venv/bin/python -m pip install 'pip>=25.1'
+          tsx-native-venv/bin/python -m pip install --group "$GITHUB_WORKSPACE/pyproject.toml:test"
+          tsx-native-venv/bin/python -I -m unittest discover -s tsx-tests -v
+      - name: Test the installed Python fallback
+        run: |
+          cd "$RUNNER_TEMP"
+          TSX_BUILD_NATIVE=0 python -m pip wheel --no-deps --wheel-dir tsx-fallback tsx-dist/*.tar.gz
+          python -m venv tsx-fallback-venv
+          tsx-fallback-venv/bin/python -m pip install tsx-fallback/*.whl
+          tsx-fallback-venv/bin/python -I "$GITHUB_WORKSPACE/tools/check_installed_tsx.py" fallback
+          tsx-fallback-venv/bin/python -m pip install 'pip>=25.1'
+          tsx-fallback-venv/bin/python -m pip install --group "$GITHUB_WORKSPACE/pyproject.toml:test" coverage
+          tsx-fallback-venv/bin/python -I -m coverage run --branch -m unittest discover -s tsx-tests -v
+          tsx-fallback-venv/bin/python -m coverage report
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tsx-dist-sdist
+          path: ${{ runner.temp }}/tsx-dist/*.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tsx-dist-fallback
+          path: ${{ runner.temp }}/tsx-fallback/*.whl
+          if-no-files-found: error
+
+  pcc-wheel:
+    name: Linux x86-64 cp315t wheel on PCC worker base
+    needs: wheels
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tsx-dist-linux-x86_64
+          path: wheelhouse
+      - name: Install only wheels with uv and check the GIL
+        run: |
+          docker run --rm --platform linux/amd64 \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/wheelhouse,target=/wheelhouse,readonly" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/tools/check_installed_tsx.py,target=/check_installed_tsx.py,readonly" \
+            --entrypoint /bin/sh ghcr.io/astral-sh/uv:0.13.11-python3.15-trixie-slim -ec '
+              cd /tmp
+              uv venv --python 3.15.2t tsx-venv
+              uv pip install --python tsx-venv/bin/python --only-binary=:all: /wheelhouse/tsx-*-cp315-cp315t-manylinux*.whl
+              tsx-venv/bin/python -I /check_installed_tsx.py native
+            '
+
+  publish:
+    name: Publish to PyPI
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'asuiu/tsx'
+    needs: [wheels, sdist, pcc-wheel]
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/project/tsx/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: tsx-dist-*
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

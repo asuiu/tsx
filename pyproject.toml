@@ -1,0 +1,89 @@
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tsx"
+version = "0.4.0"
+description = "TimeStamp eXtensions for Python"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "Andrei Suiu", email = "andrei.suiu@gmail.com"}]
+keywords = ["timestamp", "time", "date", "datetime", "ISO 8601"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Topic :: System :: Logging",
+    "Topic :: Software Development :: Libraries",
+    "Topic :: Internet :: Log Analysis",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Python :: Implementation :: PyPy",
+]
+dependencies = [
+    "numpy>=1.8.0",
+    "python-dateutil>=2.8.2",
+    "pytz>=2020.1",
+]
+
+[project.urls]
+Homepage = "https://github.com/asuiu/tsx"
+
+[dependency-groups]
+build = ["build==1.6.1"]
+test = ["pydantic>=2,<3"]
+dev = [
+    {include-group = "build"},
+    {include-group = "test"},
+    "mypy",
+    "pre-commit",
+    "ruff",
+    "setuptools",
+    "twine",
+]
+
+[tool.setuptools]
+packages = ["tsx"]
+include-package-data = false
+
+[tool.cibuildwheel]
+build = "cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
+skip = "cp312-win_arm64"
+test-sources = ["pyproject.toml", "tests", "tools/check_installed_tsx.py"]
+test-command = [
+    "python -I tools/check_installed_tsx.py native",
+    "python -m pip install --group test",
+    "python -I -m unittest discover -s tests -v",
+]
+
+[tool.cibuildwheel.linux]
+manylinux-x86_64-image = "manylinux_2_28"
+manylinux-aarch64-image = "manylinux_2_28"
+musllinux-x86_64-image = "musllinux_1_2"
+musllinux-aarch64-image = "musllinux_1_2"
+
+[tool.black]
+line-length = 180
+skip-magic-trailing-comma = true
+
+[tool.isort]
+profile = "black"
+line_length = 180
+split_on_trailing_comma = false
+
+[tool.pylint.main]
+fail-under = 0.0
+fail-on = ["E", "F"]
+prefer-stubs = true
+
+[tool.pylint.format]
+max-line-length = 180
+
+[tool.pylint.typecheck]
+# The CPython 3.13+ accessor is guarded at each call site.
+generated-members = ['^sys\._is_gil_enabled$']
