@@ -32,15 +32,24 @@ except ImportError:
 
     pydantic_general_plain_validator_function = __func_raising
 
-import ciso8601
 import numpy as np
 import pytz
+from aicodesign import ai_draft
 from dateutil import parser as date_util_parser
 from dateutil.relativedelta import relativedelta
+
+try:
+    from ._iso_native import parse_tsns as _parse_iso_tsns_native
+except ModuleNotFoundError as e:
+    if e.name != f"{__package__}._iso_native":
+        raise
+    _parse_iso_tsns_native = None
 
 if sys.version_info >= (3, 11):
     DEFAULT_ISO_PARSER = datetime.fromisoformat
 else:
+    import ciso8601
+
     DEFAULT_ISO_PARSER = ciso8601.parse_datetime
 
 FIRST_MONDAY_TS = 345600
@@ -316,12 +325,18 @@ class BaseTS(ABC, metaclass=ABCMeta):
         return cls(dt)
 
     @classmethod
+    @ai_draft("gpt-6.2-sol", show_warning=False)
     def timestamp_from_iso(cls, ts: str, utc: bool = True) -> float:
         """
         Attention: if timestamp has TZ info, it will ignore the utc parameter
         This method exists because dateutil.parser is too generic and wrongly parses basic ISO date like `20210101`
         It will allow any of ISO-8601 formats, but will not allow any other formats
         """
+        return BaseTS._parse_iso_datetime(ts, utc).timestamp()
+
+    @staticmethod
+    @ai_draft("gpt-6.2-sol", show_warning=False)
+    def _parse_iso_datetime(ts: str, utc: bool) -> datetime:
         try:
             dt = DEFAULT_ISO_PARSER(ts)
         except ValueError:
@@ -336,8 +351,7 @@ class BaseTS(ABC, metaclass=ABCMeta):
             dt = DEFAULT_ISO_PARSER(ts)
         if utc and dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
-        float_val = dt.timestamp()
-        return float_val
+        return dt
 
     @classmethod
     def _parse_iso_to_us_ts(cls, ts: str, utc: bool = True) -> int:
@@ -1506,6 +1520,7 @@ class iTSns(iBaseTS):
     PREC_STR = "ns"
     RE_NS_ISO = re.compile(r".+\d\.\d{7,9}([^0-9].*)?$")
 
+    @ai_draft("gpt-6.2-sol", show_warning=False)
     def __new__(cls, ts: Union[int, str], utc: bool = True):
         if isinstance(ts, iTS):
             return int.__new__(cls, ts * 1_000_000_000)
@@ -1522,6 +1537,10 @@ class iTSns(iBaseTS):
         if isinstance(ts, Number):
             return int.__new__(cls, round(ts))
         if isinstance(ts, str):
+            if cls is iTSns and _parse_iso_tsns_native is not None:
+                parsed = _parse_iso_tsns_native(cls, ts, utc)
+                if parsed is not None:
+                    return parsed
             if cls.RE_NS_ISO.match(ts):
                 int_ts = cls.ns_timestamp_from_iso(ts, utc)
                 return int.__new__(cls, int_ts)
@@ -1535,12 +1554,17 @@ class iTSns(iBaseTS):
         return cls(tns)
 
     @classmethod
+    @ai_draft("gpt-6.2-sol", show_warning=False)
     def from_iso(cls, ts: str, utc: bool = True) -> Self:
         """
         Attention: if timestamp has TZ info, it will ignore the utc parameter
         This method exists because dateutil.parser is too generic and wrongly parses basic ISO date like `20210101`
         It will allow any of ISO-8601 formats, but will not allow any other formats
         """
+        if cls is iTSns and _parse_iso_tsns_native is not None:
+            parsed = _parse_iso_tsns_native(cls, ts, utc)
+            if parsed is not None:
+                return parsed
         if len(ts) <= 14:  # has <= seconds precision
             return super().from_iso(ts, utc)
         i = cls.ns_timestamp_from_iso(ts, utc)

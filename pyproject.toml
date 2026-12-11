@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tsx"
+version = "0.4.0"
+description = "TimeStamp eXtensions for Python"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "Andrei Suiu", email = "andrei.suiu@gmail.com"}]
+keywords = ["timestamp", "time", "date", "datetime", "ISO 8601"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Topic :: System :: Logging",
+    "Topic :: Software Development :: Libraries",
+    "Topic :: Internet :: Log Analysis",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Python :: Implementation :: PyPy",
+]
+dynamic = ["dependencies"]
+
+[project.urls]
+Homepage = "https://github.com/asuiu/tsx"
+
+[tool.setuptools]
+packages = ["tsx"]
+include-package-data = false
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+
+[tool.cibuildwheel]
+build = "cp310-* cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
+# NumPy's last Python 3.10 release has no Windows ARM64 wheel.
+skip = "cp310-win_arm64"
+test-sources = ["tests", "tools/check_installed_tsx.py"]
+test-command = [
+    "python -I tools/check_installed_tsx.py native",
+    'python -m pip install "pydantic>=2,<3"',
+    "python -I -m unittest discover -s tests -v",
+]
+
+[tool.cibuildwheel.linux]
+manylinux-x86_64-image = "manylinux_2_28"
+manylinux-aarch64-image = "manylinux_2_28"
+musllinux-x86_64-image = "musllinux_1_2"
+musllinux-aarch64-image = "musllinux_1_2"

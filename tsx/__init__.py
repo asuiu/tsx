@@ -12,6 +12,13 @@ from .time_provider import (
 )
 from .ts import TS, TSMsec, iTS, iTSms, iTSus, iTSns, TSInterval, FIRST_MONDAY_TS, DAY_SEC, DAY_MSEC, WEEK_SEC
 
+try:
+    from ._iso_native import parse_iso_ms, parse_iso_ns, parse_iso_s, parse_iso_us
+except ModuleNotFoundError as e:
+    if e.name != f"{__package__}._iso_native":
+        raise
+    from ._iso import parse_iso_ms, parse_iso_ns, parse_iso_s, parse_iso_us
+
 __all__ = [
     "DAY_MSEC",
     "DAY_SEC",
@@ -34,4 +41,8 @@ __all__ = [
     "iTSus",
     "iTSusProvider",
     "iTSusProviderMock",
+    "parse_iso_ms",
+    "parse_iso_ns",
+    "parse_iso_s",
+    "parse_iso_us",
 ]

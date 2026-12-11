@@ -2,7 +2,7 @@
 
 **T**ime **S**tamp e**X**tensions for Python
 
-[![Build Status](https://github.com/asuiu/tsx/actions/workflows/python-package.yml/badge.svg?branch=main)](https://github.com/asuiu/tsx/actions/workflows/python-package.yml)
+[![Build Status](https://github.com/asuiu/tsx/actions/workflows/python-package.yml/badge.svg?branch=master)](https://github.com/asuiu/tsx/actions/workflows/python-package.yml)
 
 ###### Why tsx?
 **tsx** was created as a response to the known Python datetime standard library flaw that violates ISO 8601. ( [Example](https://stackoverflow.com/questions/19654578/python-utc-datetime-objects-iso-format-doesnt-include-z-zulu-or-zero-offset) )
@@ -17,6 +17,35 @@ Under the hood, it uses external dateparser library that's fully compatible with
 ```bash
 pip install tsx
 ```
+
+The release workflow targets CPython 3.10 through 3.15 and the free-threaded 3.14 and 3.15 builds.
+
+| Platform | Architectures | Wheel coverage |
+| --- | --- | --- |
+| Linux | x86-64, ARM64 | `manylinux_2_28` and `musllinux_1_2` |
+| macOS | x86-64, ARM64 | Separate wheels for each architecture |
+| Windows | x86-64, ARM64 | Windows ARM64 starts at CPython 3.11 because NumPy has no Windows ARM64 wheel for Python 3.10 |
+
+Use `pip install --only-binary=:all: tsx` to require compatible wheels for the package and its dependencies. The normal CPython source build uses a C++ compiler, CPython headers, and the setuptools version pinned in `pyproject.toml`. PyPy uses the Python fallback. To build the Python fallback from source on CPython, set `TSX_BUILD_NATIVE=0`. For example, on Linux or macOS:
+
+```bash
+TSX_BUILD_NATIVE=0 python -m pip install --no-binary=tsx --no-cache-dir tsx
+```
+
+#### Parse ISO timestamps as integers
+
+```python
+from tsx import parse_iso_ms, parse_iso_ns, parse_iso_s, parse_iso_us
+
+text = "1970-01-01T01:00:00.123456789+01:00"
+assert parse_iso_ns(text) == 123_456_789
+assert parse_iso_us(text) == 123_456
+assert parse_iso_ms(text) == 123
+assert parse_iso_s(text) == 0
+```
+
+Each function returns a Python `int` in the named unit. An explicit offset determines the instant. For timestamps without an offset, the default `utc=True` interprets the input as UTC. Pass `utc=False` to use the timezone rules of `iTSns.from_iso`. Some offsetless forms, such as a full date-time without fractional seconds, still resolve as UTC under those rules. The microsecond, millisecond, and second functions round down after UTC normalization, including for negative timestamps.
+
 
 ### Usage:
 
@@ -351,6 +380,16 @@ dTS(months=1, days=2)  # calendar adjustment, then fixed-duration adjustment
 ```
 
 The positional `delta/unit` form and component keyword form cannot be mixed. Calendar months and years must be integers. All timestamp classes support `timestamp + delta`, `delta + timestamp`, and `timestamp - delta`, preserving the timestamp class and its native precision.
+
+### Releases
+
+GitHub Actions builds wheels on native x86-64 and ARM64 runners. It installs each wheel into a fresh environment and runs the test suite outside the checkout. The workflow also rebuilds a wheel from the source distribution and tests a separate install with the native extension disabled. On free-threaded CPython the smoke test verifies that importing the installed package leaves the GIL disabled.
+
+The PCC smoke job installs the Linux x86-64 `cp315t` wheel and its runtime dependencies with `uv pip install --only-binary=:all:` in the Debian Trixie slim image used as the PCC worker base. Reconciliation against the existing `tsx` version in Energy ETL remains a separate check before changing its dependency pin.
+
+Before the first release, configure the GitHub environment `pypi` to allow version tags matching `v*`. In the PyPI project `tsx`, add a GitHub Actions Trusted Publisher for owner `asuiu`, repository `tsx`, workflow `python-package.yml`, and environment `pypi`. See [PyPI Trusted Publishing](https://docs.pypi.org/trusted-publishers/adding-a-publisher/).
+
+Set the version in `pyproject.toml` and update [CHANGELOG.md](CHANGELOG.md). After the changes land on the default branch and pass CI, push the matching version tag. For version 0.4.0, use `v0.4.0`. A successful tag run publishes the wheels and source distribution to PyPI.
 
 ### Changelog
 
