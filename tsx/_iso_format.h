@@ -203,6 +203,10 @@ PyObject* write_iso_timestamp(PyObject* timestamp, std::int64_t units, long digi
         PyErr_SetString(PyExc_ValueError, "timestamp is outside the supported date range");
         return nullptr;
     }
+    if (!extended && !allow_year_zero && seconds < (days_before_year(1000) + min_day) * seconds_per_day) {
+        PyErr_SetString(PyExc_ValueError, "dates before year 1000 are unsupported");
+        return nullptr;
+    }
     if (units == 1) {
         // iTS.as_dt uses datetime.fromtimestamp, whose range depends on platform and Python version.
 #ifdef _WIN32
@@ -224,11 +228,6 @@ PyObject* write_iso_timestamp(PyObject* timestamp, std::int64_t units, long digi
         day_second += static_cast<int>(seconds_per_day);
     }
     const CivilDate date = civil_date(days);
-    if (!extended && !allow_year_zero && date.year < 1000) {
-        PyErr_SetString(PyExc_ValueError, "dates before year 1000 are unsupported");
-        return nullptr;
-    }
-
     char buffer[30];
     char* output = buffer;
     write_pair(output, date.year / 100);
