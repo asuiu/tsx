@@ -461,7 +461,6 @@ The positional `delta/unit` form and component keyword form cannot be mixed. Cal
 
 GitHub Actions builds wheels on native x86-64 and ARM64 runners. It installs each wheel into a fresh environment and runs the test suite outside the checkout. The workflow also rebuilds a wheel from the source distribution and tests the rebuilt native wheel before publishing. On free-threaded CPython the smoke test verifies that importing the installed package leaves the GIL disabled.
 
-The PCC smoke job installs the Linux x86-64 `cp315t` wheel and its runtime dependencies with `uv pip install --only-binary=:all:` in the Debian Trixie slim image used as the PCC worker base. Reconciliation against the existing `tsx` version in Energy ETL remains a separate check before changing its dependency pin.
 
 Before the first release through Trusted Publishing, configure the GitHub environment `pypi` to allow version tags matching `v*`. In the PyPI project `tsx`, add a GitHub Actions Trusted Publisher for owner `asuiu`, repository `tsx`, workflow `python-package.yml`, and environment `pypi`. See [PyPI Trusted Publishing](https://docs.pypi.org/trusted-publishers/adding-a-publisher/).
 
