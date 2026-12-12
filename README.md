@@ -6,6 +6,37 @@
 
 `tsx` provides Unix timestamps in seconds, milliseconds, microseconds and nanoseconds. It parses and formats ISO 8601 timestamps and supports timezone conversion and calendar arithmetic. [MIT license](https://github.com/asuiu/tsx/blob/master/LICENSE)
 
+### Performance vs. Python’s datetime
+
+The benchmark measures four operations: format a Unix nanosecond integer as ISO text, parse ISO text to a nanosecond count, extract that count from an existing timestamp as a plain `int`, and compare two existing timestamps.
+
+![Throughput relative to datetime on 1 and 30 threads.](docs/benchmarks/datetime.svg)
+
+**Million operations per second**, median of six samples per cell. Parentheses show the ratio to `datetime` at the same thread count.
+
+| Operation | Threads | datetime | iTSus | iTSns |
+| --- | ---: | ---: | ---: | ---: |
+| Integer Unix ns → ISO text | 1 | 2.24 | 10.07 (4.49×) | 11.12 (4.96×) |
+|  | 30 | 3.22 | 55.94 (17.39×) | 62.20 (19.34×) |
+| ISO text → integer Unix ns | 1 | 3.00 | 10.63 (3.55×) | 15.79 (5.27×) |
+|  | 30 | 3.24 | 52.93 (16.33×) | 77.83 (24.01×) |
+| Existing timestamp → plain Unix ns int | 1 | 8.84 | 30.65 (3.47×) | 55.62 (6.29×) |
+|  | 30 | 45.97 | 154.35 (3.36×) | 276.03 (6.00×) |
+| `left < right` | 1 | 73.88 | 74.45 (1.01×) | 73.31 (0.99×) |
+|  | 30 | 338.74 | 333.90 (0.99×) | 332.05 (0.98×) |
+
+The stdlib formatting path splits Unix nanoseconds into integer seconds and a remainder, calls `datetime.fromtimestamp(seconds, timezone.utc)`, restores microseconds and emits the same UTC text with a trailing `Z`.
+
+Measured on an Intel Core Ultra 9 275HX running Linux with tsx 0.4.1 and CPython 3.15.2t, GIL disabled. The process had 24 logical CPUs available. The 30-thread figures are aggregate throughput. All inputs have six fractional digits and an explicit UTC offset. Parsing with `iTSns(text)` returns an `int` subclass whose value is already Unix nanoseconds. The separate extraction row measures `int(value)` for a prebuilt `iTSns`, `int(value) * 1000` for `iTSus`, and exact integer arithmetic on the difference from the UTC epoch for datetime. Inputs are microsecond-aligned so every implementation can produce identical text.
+
+[Interactive Plotly chart](docs/benchmarks/datetime.html) (download and open in a browser with internet access) · [Raw samples](docs/benchmarks/datetime.csv) · [Benchmark source: `datetime_throughput()`](testsPerformance/test_performance.py) · [Reproduce these measurements](testsPerformance/README.md#readme-comparison-with-datetime)
+
+To reproduce just the chart measurements on free-threaded Python, run:
+
+```bash
+uv run --locked --python 3.15t python -X gil=0 testsPerformance/test_performance.py TestPerformance.test_timestamp_throughput
+```
+
 ### Installation
 
 ```bash
@@ -471,16 +502,6 @@ To build a source archive and a wheel locally, run this command from the reposit
 ```bash
 uv run --locked --only-group build python -m build
 ```
-
-### Benchmarks
-
-Run the full performance suite from the repository root.
-
-```bash
-uv run --locked python testsPerformance/test_performance.py
-```
-
-See [the performance suite guide](testsPerformance/README.md) for all suites and their options.
 
 ### Changelog
 

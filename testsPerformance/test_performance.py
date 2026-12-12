@@ -1,6 +1,7 @@
 """Run functional tests, measure the exported class API, then validate every budget."""
 
 import bisect
+import csv
 import gc
 import inspect
 import statistics
@@ -228,6 +229,78 @@ def threaded_cases() -> Iterator[tuple[str, Callable[[], Callable[[], object]], 
             yield (f"{name}({source} value)", partial(construct_number, cls, input_type), f"int({source})", partial(construct_number, int, input_type))
 
 
+def datetime_throughput(operations: tuple[str, ...] = ("parse", "format", "unix_ns", "compare")) -> Iterator[tuple[str, int, str, int, float]]:
+    """Measure timestamp objects against aware datetimes, returning operations/second per sample."""
+    # The loop and its operands are local to each worker. The constructor and
+    # classmethod spellings below are the public calls a user would write.
+    delta_ns = "(delta.days * 86400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1000"
+    expressions = {
+        "parse": {datetime: f"delta = cls.fromisoformat(text) - epoch; result = {delta_ns}", tsx.iTSus: "result = int(cls(text)) * 1000", tsx.iTSns: "result = cls(text)"},
+        "format": {
+            datetime: 'seconds, nanos = divmod(ns, 1_000_000_000); result = cls.fromtimestamp(seconds, utc).replace(tzinfo=None, microsecond=nanos // 1000).isoformat() + "Z"',
+            tsx.iTSus: "result = cls(ns // 1000).isoformat()",
+            tsx.iTSns: 'result = cls(ns).isoformat(timespec="microseconds")',
+        },
+        "unix_ns": {datetime: f"delta = value - epoch; result = {delta_ns}", tsx.iTSus: "result = int(value) * 1000", tsx.iTSns: "result = int(value)"},
+    }
+
+    def rate(operation: str, cls: type, workers: int) -> float:
+        start = [0.0]
+        barrier = Barrier(workers, action=lambda: start.__setitem__(0, perf_counter()), timeout=30)
+
+        def worker() -> tuple[int, float]:
+            try:
+                zone = timezone(timedelta(0), "UTC")
+                dates = [datetime(2024, 1, 2, 3, 4, second, 123456, zone) for second in range(32)]
+                texts = [value.replace(tzinfo=None).isoformat() + "Z" for value in dates]
+                counts = [1_704_164_640_123_456_000 + second * 1_000_000_000 for second in range(32)]
+                values = dates if cls is datetime else [cls(text) for text in texts]
+                pairs = list(zip(values, reversed(values)))
+                # Compile identical loop scaffolding for each timed operation.
+                env = dict(cls=cls, texts=texts, values=values, pairs=pairs, epoch=datetime(1970, 1, 1, tzinfo=zone))
+                if operation == "compare":
+                    stmt = "for left, right in pairs: left < right"
+                else:
+                    body = expressions[operation][cls]
+                    env.update(counts=counts, utc=timezone.utc)
+                    loop = {"parse": "text in texts", "format": "ns in counts", "unix_ns": "value in values"}[operation]
+                    validation = env.copy()
+                    exec(f"results = []\nfor {loop}: {body}; results.append(result)", validation)
+                    if validation["results"] != (texts if operation == "format" else counts):
+                        raise AssertionError(f"{cls.__name__} failed {operation}")
+                    stmt = f"for {loop}: {body}"
+                timer = timeit.Timer(stmt, globals=env)
+                # inner() avoids timeit's process-wide GC toggling on concurrent threads.
+                batch = timer.inner  # type: ignore[attr-defined]
+                batch(range(8), perf_counter)
+            except BaseException:
+                barrier.abort()
+                raise
+            barrier.wait()
+            count = 0
+            end = perf_counter()
+            while end < start[0] + 0.6:
+                batch(range(8), perf_counter)
+                count += 8 * len(values)
+                end = perf_counter()
+            return count, end
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            jobs = [pool.submit(worker) for _ in range(workers)]
+            results = [job.result() for job in jobs]
+        return sum(count for count, _ in results) / (max(end for _, end in results) - start[0])
+
+    for workers in (1, 30):
+        for operation in operations:
+            classes = (datetime, tsx.iTSus, tsx.iTSns)
+            for repeat in range(6):
+                # Rotate and reverse so every class runs in each position twice.
+                offset = repeat % 3
+                order = classes[offset:] + classes[:offset]
+                for cls in order if repeat < 3 else reversed(order):
+                    yield operation, workers, cls.__name__, repeat + 1, rate(operation, cls, workers)
+
+
 def run_diagnostics() -> None:
     import numpy as np
 
@@ -339,6 +412,13 @@ class TestPerformance(unittest.TestCase):
             run_diagnostics()
         with self.subTest(suite="API budgets"):
             run_api_budgets()
+
+    def test_timestamp_throughput(self) -> None:
+        """Print the measurements behind the README charts as CSV."""
+        writer = csv.writer(sys.stdout, lineterminator="\n")
+        writer.writerow(("operation", "threads", "implementation", "sample", "ops_per_second"))
+        for op, workers, name, repeat, rate in datetime_throughput():
+            writer.writerow((op, workers, name, repeat, round(rate)))
 
 
 if __name__ == "__main__":
