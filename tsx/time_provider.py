@@ -8,19 +8,19 @@ from collections.abc import Callable
 from .ts import dTS, iBaseTS, iTS, iTSms, iTSns, iTSus
 
 
+def _target_ns_from_delta(start_ns: iTSns, delta: dTS) -> iTSns:
+    return iTSns(delta._add(int(start_ns)))
+
+
 class iTSBaseProvider:
     @staticmethod
     def _raise_if_negative(duration: int | float, name: str) -> None:
         if duration < 0:
             raise ValueError(f"{name} must not be negative")
 
-    @staticmethod
-    def __target_ns_from_delta(start_ns: iTSns, delta: dTS) -> iTSns:
-        return iTSns(delta._add(int(start_ns)))
-
     def sleep(self, delta: dTS) -> None:
         start_ns = iTSns.now()
-        target_ns = self.__target_ns_from_delta(start_ns, delta)
+        target_ns = _target_ns_from_delta(start_ns, delta)
         self.sleep_ns(int(target_ns) - int(start_ns))
 
     def sleep_ns(self, ns: int) -> None:
@@ -70,10 +70,6 @@ class iTSBaseProviderMock(iTSBaseProvider):
             raise ValueError(f"{name} must be positive")
 
     @staticmethod
-    def __target_ns_from_delta(start_ns: iTSns, delta: dTS) -> iTSns:
-        return iTSns(delta._add(int(start_ns)))
-
-    @staticmethod
     def __to_ns(ts: iBaseTS | int | None) -> iTSns:
         if ts is None:
             return iTSns(0)
@@ -92,7 +88,7 @@ class iTSBaseProviderMock(iTSBaseProvider):
         self.__move_to_ns(iTSns(ns))
 
     def advance(self, delta: dTS) -> None:
-        target_ns = self.__target_ns_from_delta(self._now_ns, delta)
+        target_ns = _target_ns_from_delta(self._now_ns, delta)
         self.__advance_to_ns(target_ns)
 
     def advance_ns(self, ns: int) -> None:
@@ -113,7 +109,7 @@ class iTSBaseProviderMock(iTSBaseProvider):
 
     def sleep(self, delta: dTS) -> None:
         start_ns = self._now_ns
-        target_ns = self.__target_ns_from_delta(start_ns, delta)
+        target_ns = _target_ns_from_delta(start_ns, delta)
         self.sleep_ns(int(target_ns) - int(start_ns))
 
     def sleep_ns(self, ns: int) -> None:

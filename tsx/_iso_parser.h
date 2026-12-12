@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 
 namespace tsx {
@@ -34,10 +35,10 @@ inline bool is_leap(int year) {
 }
 
 constexpr int days_before_year(int year) {
-    return 365 * (year - 1) + (year - 1) / 4 - (year - 1) / 100 + (year - 1) / 400;
+    return year == 0 ? -366 : 365 * (year - 1) + (year - 1) / 4 - (year - 1) / 100 + (year - 1) / 400;
 }
 
-inline ParseStatus parse_iso(const char* text, std::size_t length, IsoInstant& instant) {
+inline ParseStatus parse_iso(const char* text, std::size_t length, IsoInstant& instant, bool allow_year_zero = false) {
     if (length < 19 || length > 35 || text[4] != '-' || text[7] != '-' || text[13] != ':' || text[16] != ':'
         || (text[10] != 'T' && text[10] != 't' && text[10] != ' ')) {
         return ParseStatus::unsupported;
@@ -89,7 +90,7 @@ inline ParseStatus parse_iso(const char* text, std::size_t length, IsoInstant& i
     const int second = read_pair(text + 17);
     constexpr int month_lengths[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
     constexpr int days_before_month[] = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
-    if (century < 0 || year_in_century < 0 || year < 1 || month < 1 || month > 12 || day < 1
+    if (century < 0 || year_in_century < 0 || (!allow_year_zero && year == 0) || month < 1 || month > 12 || day < 1
         || hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) {
         return ParseStatus::invalid;
     }
@@ -101,12 +102,38 @@ inline ParseStatus parse_iso(const char* text, std::size_t length, IsoInstant& i
     const int days = days_before_year(year) - days_before_year(1970) + days_before_month[month - 1] + (leap && month > 2) + day - 1;
     instant = {days * seconds_per_day + hour * 3600 + minute * 60 + second - offset, nanoseconds, has_offset};
     // The legacy parser's handling of UTC rollover at datetime's year bounds depends on the input form.
-    constexpr auto min_second = -days_before_year(1970) * seconds_per_day;
+    const auto min_second = (days_before_year(year == 0 ? 0 : 1) - days_before_year(1970)) * seconds_per_day;
     constexpr auto end_second = (days_before_year(10000) - days_before_year(1970)) * seconds_per_day;
     if (instant.seconds < min_second || instant.seconds >= end_second) {
         return ParseStatus::unsupported;
     }
     return ParseStatus::parsed;
+}
+
+inline ParseStatus parse_basic_iso(const char* text, std::size_t length, IsoInstant& instant, bool allow_year_zero = false) {
+    const bool minute_utc = length == 14 && text[13] == 'Z';
+    if ((!minute_utc && length < 15) || length > 31 || (text[8] != 'T' && text[8] != 't' && text[8] != ' ' && text[8] != '-')) {
+        return ParseStatus::unsupported;
+    }
+
+    // Expand YYYYMMDDxHHMMSS for the same calendar, fraction and offset checks.
+    char extended[35];
+    std::memcpy(extended, text, 4);
+    extended[4] = '-';
+    std::memcpy(extended + 5, text + 4, 2);
+    extended[7] = '-';
+    std::memcpy(extended + 8, text + 6, 2);
+    extended[10] = text[8] == '-' ? 'T' : text[8];
+    std::memcpy(extended + 11, text + 9, 2);
+    extended[13] = ':';
+    std::memcpy(extended + 14, text + 11, 2);
+    extended[16] = ':';
+    if (minute_utc) {
+        std::memcpy(extended + 17, "00Z", 3);
+        return parse_iso(extended, 20, instant, allow_year_zero);
+    }
+    std::memcpy(extended + 17, text + 13, length - 13);
+    return parse_iso(extended, length + 4, instant, allow_year_zero);
 }
 
 template <std::int64_t units_per_second>

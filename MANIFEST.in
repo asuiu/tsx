@@ -3,5 +3,6 @@ include tsx/_timestamp_native.pyi
 include tsx/_timestamp_native.cpp
 include tsx/_iso_native.cpp
 include tsx/_iso_native.pyi
+include tsx/_iso_format.h
 include tsx/_iso_parser.h
 include tsx/_iso_python.h

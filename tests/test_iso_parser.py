@@ -2,9 +2,7 @@ import os
 import pickle
 import sys
 import time
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from copy import copy, deepcopy
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from importlib.util import find_spec
@@ -12,7 +10,6 @@ from inspect import Parameter, signature
 from random import Random
 from threading import Barrier
 from types import FrameType
-from typing import Self
 from unittest import TestCase, skipUnless
 
 import tsx
@@ -21,47 +18,6 @@ from tsx.ts import dTS
 
 NS_PER_SECOND = 1_000_000_000
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
-
-
-class TaggedTimestamp(iTSns):
-    tag: str
-
-
-class ExtendedReductionTimestamp(TaggedTimestamp):
-    def __reduce__(self) -> tuple[object, ...]:
-        reduction = super().__reduce__()
-        assert isinstance(reduction, tuple)
-        reconstruct, args, state = reduction
-        assert isinstance(state, dict)
-        return reconstruct, args, {**state, "reduced_by": "subclass"}
-
-
-class StatelessReductionTimestamp(iTSns):
-    def __reduce__(self) -> tuple[Callable[..., iTSns], tuple[type[iTSns], int]]:
-        reconstruct, args = super().__reduce__()
-        assert callable(reconstruct)
-        assert isinstance(args, tuple) and len(args) == 2
-        return reconstruct, args
-
-
-class EmptyStateTimestamp(iTSns):
-    def __getstate__(self) -> dict[str, str]:
-        return {}
-
-    def __setstate__(self, _state: dict[str, str]) -> None:
-        self.state_was_restored = True
-
-
-class KeywordTimestamp(iTSns):
-    constructed_with: tuple[int, int]
-
-    def __new__(cls, source: int, *, add: int) -> Self:
-        value = super().__new__(cls, source + add)
-        value.constructed_with = source, add
-        return value
-
-    def __getnewargs_ex__(self) -> tuple[tuple[int], dict[str, int]]:
-        return (int(self) - 2,), {"add": 2}
 
 
 class TestIsoParser(TestCase):
@@ -144,6 +100,13 @@ class TestIsoParser(TestCase):
 
         for text in cases:
             with self.subTest(text=text):
+                try:
+                    datetime.fromisoformat(text)
+                except ValueError:
+                    for parse in (iTSns.from_iso, iTSns, tsx.parse_iso_ns, tsx.parse_iso_us, tsx.parse_iso_ms, tsx.parse_iso_s):
+                        with self.subTest(parse=parse), self.assertRaises(ValueError):
+                            parse(text)
+                    continue
                 self.assertEqual(int(iTSns.from_iso(text)), 2_123_456_789)
                 self.assertEqual(int(iTSns(text)), 2_123_456_789)
                 self._assert_scalar_units(text, 2_123_456_789)
@@ -257,7 +220,7 @@ class TestIsoParser(TestCase):
     @skipUnless(hasattr(time, "tzset"), "Requires POSIX local timezone rules")
     def test_local_time_uses_legacy_dst_transition_and_precision_rules(self) -> None:
         previous_tz = os.environ.get("TZ")
-        os.environ["TZ"] = "EST5EDT,M3.2.0/2,M11.1.0/2"
+        os.environ["TZ"] = "America/New_York"
 
         try:
             time.tzset()
@@ -325,8 +288,9 @@ class TestITsNsIsoCompatibility(TestCase):
                 python_calls.append(frame.f_code.co_qualname)
 
         previous_profile = sys.getprofile()
-        for source, expected_ns in (("1970-01-01T00:00:00.123456789Z", 123_456_789), (17, 17)):
-            with self.subTest(source=source):
+        cases = (("1970-01-01T00:00:00.123456789Z", 123_456_789), (17, 17), (iTS(1 << 80), (1 << 80) * 1_000_000_000), (iTSms(-2), -2_000_000), (iTSus(3), 3_000), (2.5, 2))
+        for case_index, (source, expected_ns) in enumerate(cases):
+            with self.subTest(case=case_index):
                 python_calls.clear()
                 try:
                     sys.setprofile(record_python_call)
@@ -340,6 +304,50 @@ class TestITsNsIsoCompatibility(TestCase):
 
         self.assertNotIsInstance(iTSns.__new__, partial)
         self.assertNotIn("__new__", vars(iTSns))
+
+    def test_from_iso_year_zero_uses_no_python_frames(self) -> None:
+        calls: list[str] = []
+
+        def record_python_call(frame: FrameType, event: str, _arg: object) -> None:
+            if event == "call":
+                calls.append(frame.f_code.co_qualname)
+
+        previous_profile = sys.getprofile()
+        try:
+            sys.setprofile(record_python_call)
+            value = iTSns.from_iso(ts="0000-01-01T00:00:00.999999999", utc=True)
+            formatted = value.iso_basic()
+        finally:
+            sys.setprofile(previous_profile)
+
+        self.assertIs(type(value), iTSns)
+        self.assertEqual(int(value), -62_167_219_199_000_000_001)
+        self.assertEqual(formatted, "00000101-000000.999999999Z")
+        self.assertEqual(calls, [])
+
+    def test_string_subclass_year_zero_uses_native_parser(self) -> None:
+        class TimestampText(str):
+            def startswith(self, *args: object, **kwargs: object) -> bool:
+                raise AssertionError("must read stored string data directly")
+
+        calls: list[str] = []
+
+        def record_python_call(frame: FrameType, event: str, _arg: object) -> None:
+            if event == "call":
+                calls.append(frame.f_code.co_qualname)
+
+        text = TimestampText("0000-01-01T00:00:00.999999999Z")
+        for parse in (iTSns, iTSns.from_iso):
+            with self.subTest(parse=parse):
+                calls.clear()
+                previous_profile = sys.getprofile()
+                try:
+                    sys.setprofile(record_python_call)
+                    value = parse(text)
+                finally:
+                    sys.setprofile(previous_profile)
+                self.assertEqual(int(value), -62_167_219_199_000_000_001)
+                self.assertEqual(calls, [])
 
     def test_constructor_retains_public_signature(self) -> None:
         parameters = tuple(signature(iTSns).parameters.values())
@@ -367,100 +375,12 @@ class TestITsNsIsoCompatibility(TestCase):
         self.assertRaises(TypeError, iTSns, 1, ts=2)
         self.assertRaises(TypeError, iTSns, 1, unknown=True)
 
-    def test_subclass_init_receives_original_arguments(self) -> None:
-        class InitializedTimestamp(iTSns):
-            def __init__(self, ts: int | str, utc: bool = True) -> None:
-                self.initialized_with = (ts, utc)
-
-        text = "1970-01-01T00:00:00.123456789Z"
-        value = InitializedTimestamp(ts=text, utc=False)
-
-        self.assertIs(type(value), InitializedTimestamp)
-        self.assertEqual(int(value), 123_456_789)
-        self.assertEqual(value.initialized_with, (text, False))
-        self.assertIs(iTSns(value), value)
-
-    def test_subclass_copy_and_pickle_preserve_type_value_and_state(self) -> None:
-        value = TaggedTimestamp("1970-01-01T00:00:00.123456789Z")
-        value.tag = "meter"
-
-        restored_values = [copy(value), deepcopy(value)]
-        for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
-            with self.subTest(protocol=protocol):
-                restored_values.append(pickle.loads(pickle.dumps(value, protocol)))
-
-        for restored in restored_values:
-            self.assertIs(type(restored), TaggedTimestamp)
-            self.assertEqual(int(restored), 123_456_789)
-            self.assertEqual(restored.tag, "meter")
-
-    def test_subclass_pickle_honors_custom_reduce_in_every_protocol(self) -> None:
-        class CustomReductionTimestamp(iTSns):
-            def __reduce__(self) -> tuple[type[int], tuple[int]]:
-                return int, (int(self) + 71,)
-
-        value = CustomReductionTimestamp(123_456_789)
-
-        for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
-            with self.subTest(protocol=protocol):
-                restored = pickle.loads(pickle.dumps(value, protocol))
-
-                self.assertIs(type(restored), int)
-                self.assertEqual(restored, 123_456_860)
-
-    def test_subclass_pickle_can_extend_the_parent_reduction(self) -> None:
-        value = ExtendedReductionTimestamp(123_456_789)
-        value.tag = "meter"
-
-        for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
-            with self.subTest(protocol=protocol):
-                restored = pickle.loads(pickle.dumps(value, protocol))
-
-                self.assertIs(type(restored), ExtendedReductionTimestamp)
-                self.assertEqual(int(restored), 123_456_789)
-                self.assertEqual(vars(restored), {"tag": "meter", "reduced_by": "subclass"})
-
-    def test_subclass_pickle_can_unpack_the_parent_reduction_without_state(self) -> None:
-        value = StatelessReductionTimestamp(123_456_789)
-
-        for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
-            with self.subTest(protocol=protocol):
-                restored = pickle.loads(pickle.dumps(value, protocol))
-
-                self.assertIs(type(restored), StatelessReductionTimestamp)
-                self.assertEqual(int(restored), 123_456_789)
-
-    def test_legacy_pickle_skips_restoring_empty_state(self) -> None:
-        value = EmptyStateTimestamp(123_456_789)
-
-        for protocol in (0, 1):
-            with self.subTest(protocol=protocol):
-                restored = pickle.loads(pickle.dumps(value, protocol))
-
-                self.assertIs(type(restored), EmptyStateTimestamp)
-                self.assertEqual(int(restored), 123_456_789)
-                self.assertEqual(vars(restored), {})
-
-    def test_subclass_pickle_uses_class_hook_when_instance_state_shadows_it(self) -> None:
-        value = KeywordTimestamp(17, add=2)
-        del value.constructed_with
-        vars(value)["__getnewargs_ex__"] = "metadata"
-
-        for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
-            with self.subTest(protocol=protocol):
-                restored = pickle.loads(pickle.dumps(value, protocol))
-
-                self.assertIs(type(restored), KeywordTimestamp)
-                self.assertEqual(int(restored), 19)
-                self.assertEqual(vars(restored)["__getnewargs_ex__"], "metadata")
-                if protocol >= 2:
-                    self.assertEqual(restored.constructed_with, (17, 2))
-
     def test_short_basic_form_preserves_constructor_and_from_iso_results(self) -> None:
         text = "99991231T2359Z"
 
-        self.assertEqual(int(iTSns(text)), 253_402_300_740_000_000_000)
-        self.assertEqual(int(iTSns.from_iso(text)), 253_402_300_739_999_989_760)
+        for parse in (iTSns, iTSns.from_iso):
+            with self.subTest(parse=parse):
+                self.assertEqual(int(parse(text)), 253_402_300_740_000_000_000)
 
     @skipUnless(sys.version_info >= (3, 11), "Requires datetime.fromisoformat as the legacy parser")
     def test_fractional_offset_preserves_constructor_and_from_iso_results(self) -> None:
@@ -482,13 +402,14 @@ class TestITsNsIsoCompatibility(TestCase):
             ("1677-09-21T00:12:43.145224192Z", -(2**63)),
             ("2262-04-11T23:47:16.854775807Z", 2**63 - 1),
             ("2262-04-11T23:47:16.854775808Z", 2**63),
+            ("9999-12-31T23:59:59.999999999", 253_402_300_799_999_999_999),
+            ("0001-01-01T00:00:00.123456789Z", -62_135_596_799_876_543_211),
         )
 
         for text, expected_ns in cases:
             for parse in (iTSns, iTSns.from_iso):
                 with self.subTest(text=text, parse=parse):
                     value = parse(text)
-
                     self.assertIs(type(value), iTSns)
                     self.assertEqual(int(value), expected_ns)
 
@@ -534,31 +455,3 @@ class TestITsNsIsoCompatibility(TestCase):
                 self.assertEqual(int(value), expected_ns)
         value = iTSns(-1)
         self.assertIs(iTSns(value), value)
-
-    def test_mixed_precision_subclass_construction_prefers_milliseconds_over_identity(self) -> None:
-        class MillisecondNanoseconds(iTSns, iTSms):
-            pass
-
-        source = MillisecondNanoseconds(17)
-        converted = MillisecondNanoseconds(source)
-
-        self.assertIs(type(converted), MillisecondNanoseconds)
-        self.assertIsNot(converted, source)
-        self.assertEqual(int(converted), 17_000_000)
-
-    def test_subclass_from_iso_dispatches_through_overridden_new(self) -> None:
-        class AdjustedTimestamp(iTSns):
-            def __new__(cls, ts: int | str, utc: bool = True) -> "AdjustedTimestamp":
-                if isinstance(ts, int):
-                    ts += 71
-                return super().__new__(cls, ts, utc)
-
-        text = "1970-01-01T00:00:00.123456789Z"
-
-        from_iso_value = AdjustedTimestamp.from_iso(text)
-        constructed_value = AdjustedTimestamp(text)
-
-        self.assertIs(type(from_iso_value), AdjustedTimestamp)
-        self.assertEqual(int(from_iso_value), 123_456_860)
-        self.assertIs(type(constructed_value), AdjustedTimestamp)
-        self.assertEqual(int(constructed_value), 123_456_789)

@@ -55,7 +55,7 @@ jobs:
           if-no-files-found: error
 
   sdist:
-    name: Source distribution and Python fallback
+    name: Source distribution
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -89,30 +89,14 @@ jobs:
           cd "$RUNNER_TEMP"
           python -m venv tsx-native-venv
           tsx-native-venv/bin/python -m pip install tsx-dist/*.whl
-          tsx-native-venv/bin/python -I "$GITHUB_WORKSPACE/tools/check_installed_tsx.py" native
+          tsx-native-venv/bin/python -I "$GITHUB_WORKSPACE/tools/check_installed_tsx.py"
           tsx-native-venv/bin/python -m pip install 'pip>=25.1'
           tsx-native-venv/bin/python -m pip install --group "$GITHUB_WORKSPACE/pyproject.toml:test"
           tsx-native-venv/bin/python -I -m unittest discover -s tsx-tests -v
-      - name: Test the installed Python fallback
-        run: |
-          cd "$RUNNER_TEMP"
-          TSX_BUILD_NATIVE=0 python -m pip wheel --no-deps --wheel-dir tsx-fallback tsx-dist/*.tar.gz
-          python -m venv tsx-fallback-venv
-          tsx-fallback-venv/bin/python -m pip install tsx-fallback/*.whl
-          tsx-fallback-venv/bin/python -I "$GITHUB_WORKSPACE/tools/check_installed_tsx.py" fallback
-          tsx-fallback-venv/bin/python -m pip install 'pip>=25.1'
-          tsx-fallback-venv/bin/python -m pip install --group "$GITHUB_WORKSPACE/pyproject.toml:test" coverage
-          tsx-fallback-venv/bin/python -I -m coverage run --branch -m unittest discover -s tsx-tests -v
-          tsx-fallback-venv/bin/python -m coverage report
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tsx-dist-sdist
           path: ${{ runner.temp }}/tsx-dist/*.tar.gz
-          if-no-files-found: error
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: tsx-dist-fallback
-          path: ${{ runner.temp }}/tsx-fallback/*.whl
           if-no-files-found: error
 
   pcc-wheel:
@@ -136,7 +120,7 @@ jobs:
               cd /tmp
               uv venv --python 3.15.2t tsx-venv
               uv pip install --python tsx-venv/bin/python --only-binary=:all: /wheelhouse/tsx-*-cp315-cp315t-manylinux*.whl
-              tsx-venv/bin/python -I /check_installed_tsx.py native
+              tsx-venv/bin/python -I /check_installed_tsx.py
             '
 
   publish:

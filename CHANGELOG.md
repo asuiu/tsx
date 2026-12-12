@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1
+
+- Added native Linux x86-64 wheels for PyPy 3.12 and GraalPy 3.12 and 3.13.
+- Added native construction, ISO formatting and comparisons across all four integer timestamp precisions.
+- Added optional NumPy scalar and array conversions through the `numpy` extra.
+- Integer timestamp classes are now final. Direct comparisons between different timestamp units raise `TypeError`; convert explicitly before comparing. New pickles preserve the exact timestamp type. Historical protocol 0/1 payloads that reconstruct through `int.__new__` may need migration.
+
 ## 0.4.0
 
 - Added `parse_iso_ns`, `parse_iso_us`, `parse_iso_ms`, and `parse_iso_s` for integer Unix timestamps.

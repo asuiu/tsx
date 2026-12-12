@@ -12,7 +12,15 @@
 pip install tsx
 ```
 
-The release workflow targets CPython 3.12 through 3.15 and the free-threaded 3.14 and 3.15 builds.
+Parsing and formatting work without NumPy. Install `tsx[numpy]` for NumPy array conversions:
+
+```bash
+pip install 'tsx[numpy]'
+```
+
+The release workflow targets CPython 3.12 through 3.15 and the free-threaded 3.14 and 3.15 builds. It also builds Linux x86-64 `manylinux_2_28` wheels for PyPy 3.12 and GraalPy 3.12 and 3.13.
+
+The NumPy extra requires a NumPy distribution compatible with your interpreter. The PyPy 8.1 wheel is tested without NumPy because NumPy does not provide wheels for that ABI.
 
 | Platform | Architectures | Wheel coverage |
 | --- | --- | --- |
@@ -20,11 +28,7 @@ The release workflow targets CPython 3.12 through 3.15 and the free-threaded 3.1
 | macOS | x86-64, ARM64 | Separate wheels for each architecture |
 | Windows | x86-64, ARM64 | Windows ARM64 starts at CPython 3.13 |
 
-pip selects a native wheel when one matches your interpreter and platform. The platform-independent wheel uses the Python fallback. Use `pip install --only-binary=:all: tsx` to require compatible wheels for the package and its dependencies. The normal CPython source build uses a C++ compiler, CPython headers, and the setuptools version pinned in `pyproject.toml`. PyPy uses the Python fallback. To build the Python fallback from source on CPython, set `TSX_BUILD_NATIVE=0`. For example, on Linux or macOS:
-
-```bash
-TSX_BUILD_NATIVE=0 python -m pip install --no-binary=tsx --no-cache-dir tsx
-```
+tsx requires both native extensions. Install a wheel that matches your interpreter and platform. If a wheel is unavailable, pip can build the source distribution with a C++ compiler, headers for your interpreter, and the build dependencies in `pyproject.toml`. Use `pip install --only-binary=:all: tsx` to skip source builds. For a Python-only installation, use `pip install 'tsx<0.4.0'`.
 
 #### Parse ISO timestamps as integers
 
@@ -53,7 +57,7 @@ assert parse_iso_ns_strict("1970-01-01T00:00:00.123456789Z") == 123_456_789
 assert parse_iso_ns_strict("1970-01-01T01:00:00.123456789+01:00") == 123_456_789
 ```
 
-On native builds, the C++ parser processes common forms. The Python fallback parses other supported forms and provides the same API on platform-independent builds.
+The C++ parser handles common ISO forms directly, including `iTSns.from_iso()`. The installed package also retains compatibility parsing for additional forms.
 
 ### Usage
 
@@ -357,12 +361,42 @@ After instantiation, the TSMsec instance is identical to TS instance, and it inc
 
 `iTSns` is an `int` subclass that stores Unix nanoseconds. Its default ISO format includes nine fractional digits and a trailing `Z`. The resolution of `datetime.timedelta` operands is one microsecond.
 
-The default nanosecond formatter uses NumPy's signed 64-bit nanosecond range. Its minimum value, `-(2**63)`, formats as `NaTZ` because NumPy reserves it for missing datetimes. You can construct `iTSns` with integers outside that range. Formatting them with the default `timespec="auto"` or explicit `timespec="nanoseconds"` raises `OverflowError`.
+`iTSns` accepts arbitrary Python integers as nanosecond counts. The native ISO parser and nanosecond formatter support calendar years 0000 through 9999, including `0000-01-01T00:00:00.999999999Z` and `9999-12-31T23:59:59.999999999Z`. The same range applies to `iTSns.iso_basic()`. Year zero requires UTC or an explicit UTC offset. Python `datetime` cannot represent year zero. Calendar operations can reject values outside their date range. For compatibility, `-(2**63)` formats as `NaTZ` with the default nanosecond formatter. Export to NumPy `int64` still checks the signed 64-bit range.
 
-A native CPython build gives the public Python class `iTSns` its constructor through an inherited C++ constructor slot. Formatting, arithmetic and conversions are implemented in Python. Use `iTSns(text)` or `iTSns(nanoseconds)`. On a native build, calling `int.__new__(iTSns, nanoseconds)` raises `TypeError`. [Python methods](https://github.com/asuiu/tsx/blob/master/tsx/ts.py) · [Native constructor](https://github.com/asuiu/tsx/blob/master/tsx/_timestamp_native.cpp)
+All six comparison operators raise `TypeError` for timestamps in different units. Convert explicitly to a common unit first. Integer timestamp operators accept Python integers (including subclasses) as raw counts in their own unit and reject other plain numeric types. A foreign left operand can implement its own comparison without calling the timestamp operator. Integer timestamp hashes match the corresponding `int`. `TS` stores seconds, like `iTS`, and uses exact numeric equality. Sets and dictionaries can raise `TypeError` when different units have the same raw hash. Other mixed-unit entries can coexist in the same collection. `TSInterval` compares integer nanoseconds using the existing timestamp conversions, so its interval operations accept timestamps in different units. `TS` retains its existing microsecond rounding and `iTSns` retains individual nanoseconds; bounds that become equal after conversion raise `ValueError`.
 
 ```python
-import inspect
+ms = iTSms(1_000)
+assert ms == 1_000
+assert hash(ms) == hash(1_000)
+assert len({ms, 1_000}) == 1
+assert ms.as_nsec() == iTSns(1_000_000_000)
+```
+
+For integer timestamps, `isoformat` requires a single ASCII separator. `iso_basic` and `iso_date` accept an empty or single ASCII separator other than `%` or NUL, and `use_zulu` must be a `bool`. Invalid types raise `TypeError`; invalid separator values raise `ValueError`. Date-only formats and basic formats other than `iTSns.iso_basic()` support years 1000 through 9999.
+
+All four integer timestamp classes use native C++ constructors and provide native `from_iso()`, `isoformat()` and `iso_basic()` methods. They accept arbitrary Python integers in their respective units. Use the timestamp constructor or `from_int()` for raw counts. Calling `int.__new__` directly with a timestamp class raises `TypeError`. [Python methods](https://github.com/asuiu/tsx/blob/master/tsx/ts.py) · [Native constructor and ISO methods](https://github.com/asuiu/tsx/blob/master/tsx/_timestamp_native.cpp)
+
+The `iTSns` constructor reads NumPy `int64` scalars and ordinary `int` subclasses as raw nanosecond counts. For unit conversion, pass an instance of one integer timestamp class to another class's constructor. Registering a foreign numeric type as a virtual subclass of a timestamp class does not change its unit on the native path.
+
+Each class provides `from_int(value)` for a raw count in that class's unit, `from_str(text, utc=True)` for the constructor's text parsing rules, and `from_int64(value)` for a NumPy signed 64-bit scalar. `from_int` treats an integer timestamp argument as a raw count. For example, `iTSns.from_int(iTS(2))` stores two nanoseconds, while `iTSns(iTS(2))` stores two seconds.
+
+For large conversions between NumPy and any integer timestamp class, install `tsx[numpy]` and pass the whole array or iterable.
+
+```python
+import numpy as np
+from tsx import iTSns
+
+values = np.array([1_700_000_000_000_000_000, 1_700_000_000_000_000_001], dtype=np.int64)
+first = iTSns.from_int64(values[0])
+timestamps = iTSns.from_int64_array(values)  # list[iTSns]
+restored = iTSns.to_int64_array(timestamps)  # writable ndarray with dtype=int64
+assert np.array_equal(restored, values)
+```
+
+`from_int64_array` takes a one-dimensional signed 64-bit array in the selected class's unit. Strided and byte-swapped arrays work, with a copy when needed. Fill or filter masked arrays explicitly before converting, and keep the source and its backing memory unchanged during conversion. `to_int64_array` accepts raw integer counts, including objects with `__index__`, and raises `OverflowError` on values outside the signed 64-bit range. Both methods preserve the full signed 64-bit range.
+
+```python
 import pickle
 
 from tsx import iTSns
@@ -378,13 +412,11 @@ assert type(shifted) is iTSns and shifted == 123_456_790
 
 restored = pickle.loads(pickle.dumps(value, protocol=5))
 assert type(restored) is iTSns and restored == value
-
-print(inspect.getsource(iTSns.isoformat))
 ```
 
 #### Integer timestamp instance metadata
 
-Exact `iTS`, `iTSms`, `iTSus` and `iTSns` instances have a compact layout without an instance dictionary. Assigning an arbitrary attribute raises `AttributeError`, and `vars(value)` raises `TypeError`. Store metadata alongside the timestamp or use a regular Python subclass with an instance dictionary.
+Exact `iTS`, `iTSms`, `iTSus` and `iTSns` instances have a compact layout without an instance dictionary. Assigning an arbitrary attribute raises `AttributeError`, and `vars(value)` raises `TypeError`. Store metadata alongside the timestamp. `iTS`, `iTSms`, `iTSus` and `iTSns` are final: subclassing any of them raises `TypeError`.
 
 ```python
 from tsx import iTSns
@@ -403,18 +435,9 @@ except TypeError:
     print("The timestamp has no instance dictionary")
 else:
     raise AssertionError("Unexpected instance dictionary")
-
-
-class TaggedTimestamp(iTSns):
-    pass
-
-
-tagged = TaggedTimestamp(int(value))
-tagged.source = "meter"
-assert tagged == value and vars(tagged)["source"] == "meter"
 ```
 
-New pickles written with protocols 0–5 preserve the exact type and value across native and fallback builds. Historical `iTSns` pickles written with protocol 0 or 1 call `int.__new__` and fail to load in the native build. Historical pickles with arbitrary instance attributes can also fail to load into the compact types. To migrate them, read them with the version that wrote them and export the timestamp values and metadata separately.
+New pickles written with protocols 0–5 preserve the exact type and value. Historical integer timestamp pickles written with protocol 0 or 1 can call `int.__new__` during loading and raise `TypeError`. Historical pickles with arbitrary instance attributes can also fail to load into the compact types. To migrate them, read them with the version that wrote them and export the timestamp values and metadata separately.
 
 ### `dTS`
 
@@ -436,13 +459,13 @@ The positional `delta/unit` form and component keyword form cannot be mixed. Cal
 
 ### Releases
 
-GitHub Actions builds wheels on native x86-64 and ARM64 runners. It installs each wheel into a fresh environment and runs the test suite outside the checkout. The workflow also rebuilds a wheel from the source distribution and tests the platform-independent fallback wheel before publishing it. On free-threaded CPython the smoke test verifies that importing the installed package leaves the GIL disabled.
+GitHub Actions builds wheels on native x86-64 and ARM64 runners. It installs each wheel into a fresh environment and runs the test suite outside the checkout. The workflow also rebuilds a wheel from the source distribution and tests the rebuilt native wheel before publishing. On free-threaded CPython the smoke test verifies that importing the installed package leaves the GIL disabled.
 
 The PCC smoke job installs the Linux x86-64 `cp315t` wheel and its runtime dependencies with `uv pip install --only-binary=:all:` in the Debian Trixie slim image used as the PCC worker base. Reconciliation against the existing `tsx` version in Energy ETL remains a separate check before changing its dependency pin.
 
 Before the first release through Trusted Publishing, configure the GitHub environment `pypi` to allow version tags matching `v*`. In the PyPI project `tsx`, add a GitHub Actions Trusted Publisher for owner `asuiu`, repository `tsx`, workflow `python-package.yml`, and environment `pypi`. See [PyPI Trusted Publishing](https://docs.pypi.org/trusted-publishers/adding-a-publisher/).
 
-Set the version in `pyproject.toml` and update [CHANGELOG.md](https://github.com/asuiu/tsx/blob/master/CHANGELOG.md). After the changes land on the default branch and pass CI, push the matching version tag. For version 0.4.0, use `v0.4.0`. A successful tag run publishes the wheels and source distribution to PyPI.
+Set the version in `pyproject.toml` and update [CHANGELOG.md](https://github.com/asuiu/tsx/blob/master/CHANGELOG.md). After the changes land on the default branch and pass CI, push the matching version tag. For version 0.4.1, use `v0.4.1`. A successful tag run publishes the wheels and source distribution to PyPI.
 
 To build a source archive and a wheel locally, run this command from the repository root. uv installs the build tools from `pyproject.toml` using `uv.lock`.
 
@@ -452,14 +475,13 @@ uv run --locked --only-group build python -m build
 
 ### Benchmarks
 
-Run these quick checks from the repository root. They use the project's locked environment and build the native extension for CPython.
+Run the full performance suite from the repository root.
 
 ```bash
-uv run --locked python tools/benchmark_constructors.py --threads 1 --repeats 1 --loops 1
-uv run --locked python tools/benchmark_memory.py --count 1000
+uv run --locked python testsPerformance/test_performance.py
 ```
 
-The constructor benchmark measures throughput on ISO strings and integer nanoseconds. The memory benchmark reports instance sizes and allocation measurements for the timestamp classes.
+See [the performance suite guide](testsPerformance/README.md) for all suites and their options.
 
 ### Changelog
 

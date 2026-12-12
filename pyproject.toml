@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tsx"
-version = "0.4.0"
+version = "0.4.1"
 description = "TimeStamp eXtensions for Python"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -23,20 +23,24 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Python :: Implementation :: GraalPy",
     "Programming Language :: Python :: Implementation :: PyPy",
 ]
 dependencies = [
-    "numpy>=1.8.0",
     "python-dateutil>=2.8.2",
     "pytz>=2020.1",
 ]
+
+[project.optional-dependencies]
+numpy = ["numpy>=1.26"]
 
 [project.urls]
 Homepage = "https://github.com/asuiu/tsx"
 
 [dependency-groups]
+benchmark = ["numpy>=1.26"]
 build = ["build==1.6.1"]
-test = ["pydantic>=2,<3"]
+test = ["numpy>=1.26", "pydantic>=2,<3"]
 dev = [
     {include-group = "build"},
     {include-group = "test"},
@@ -52,11 +56,12 @@ packages = ["tsx"]
 include-package-data = false
 
 [tool.cibuildwheel]
-build = "cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
+enable = ["pypy", "graalpy"]
+build = "cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-* pp312-manylinux_x86_64 gp312_250-manylinux_x86_64 gp313_253-manylinux_x86_64"
 skip = "cp312-win_arm64"
 test-sources = ["pyproject.toml", "tests", "tools/check_installed_tsx.py"]
 test-command = [
-    "python -I tools/check_installed_tsx.py native",
+    "python -I tools/check_installed_tsx.py",
     "python -m pip install --group test",
     "python -I -m unittest discover -s tests -v",
 ]
@@ -66,6 +71,23 @@ manylinux-x86_64-image = "manylinux_2_28"
 manylinux-aarch64-image = "manylinux_2_28"
 musllinux-x86_64-image = "musllinux_1_2"
 musllinux-aarch64-image = "musllinux_1_2"
+
+[[tool.cibuildwheel.overrides]]
+select = "gp3*"
+# cibuildwheel's virtualenv may use stock pip without the GraalPy wheel index.
+test-command = [
+    "python -I tools/check_installed_tsx.py",
+    "python -m pip install --only-binary=:all: --extra-index-url https://www.graalvm.org/python/wheels/ 'numpy>=1.26' 'pydantic>=2,<3'",
+    "python -I -m unittest discover -s tests -v",
+]
+
+[[tool.cibuildwheel.overrides]]
+select = "pp312-*"
+# NumPy does not provide wheels for the PyPy 8.1 ABI.
+test-command = [
+    "python -I tools/check_installed_tsx.py",
+    "python -I -m unittest discover -s tests -v",
+]
 
 [tool.black]
 line-length = 180

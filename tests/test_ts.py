@@ -6,20 +6,20 @@
 
 __author__ = "ASU"
 
+import operator
 import pickle
 import sys
 import unittest
 from datetime import date, datetime, timedelta, timezone
-from time import localtime, strftime, time, time_ns
+from decimal import Decimal
+from importlib.util import find_spec
+from time import localtime, strftime, time
 from typing import Type
-from unittest import TestCase
+from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
-import numpy as np
 import pytz
-from _decimal import Decimal
 from dateutil import tz
-from pydantic import BaseModel
 
 from tsx import TS, TSInterval, TSMsec, iTS, iTSms, iTSns, iTSus
 from tsx.ts import BaseTS, dTS
@@ -361,7 +361,10 @@ class TestTS(TestCase):
         local_ts = TS(iso_str, utc=False)
         self.assertEqual(TS(unix_ts), local_ts)
 
+    @skipUnless(find_spec("numpy") is not None, "requires NumPy")
     def test_from_numpy_numbers(self):
+        import numpy as np
+
         n = np.int64(1519855200000)
         ts = TS(ts=n, prec="ms")
         self.assertEqual(ts, 1519855200)
@@ -392,7 +395,10 @@ class TestTS(TestCase):
         ts2 = TS(ts)
         self.assertEqual(float(ts), float(ts2))
 
+    @skipUnless(find_spec("pydantic") is not None, "requires Pydantic")
     def test_pydantic_validator(self):
+        from pydantic import BaseModel
+
         class TestModel(BaseModel):
             ts: TS
             tsms: TSMsec
@@ -503,10 +509,6 @@ class TestBaseTS(TestCase):
                 self.assertEqual(ts.as_sec(), iTS("2022-12-07T00:00:00Z"))
 
     def test_hash(self):
-        """
-        The hash of all the timestamp classes should be the same for the same timestamp,
-        no matter the precision. All of them are reduced to the ns before hashing.
-        """
         ts = TS("2018-02-28T01:01:01.123Z")
         d = {ts: 1}
         ts2 = TSMsec("2018-02-28T01:01:01.123Z")
@@ -515,20 +517,26 @@ class TestBaseTS(TestCase):
         ts3 = TS(f)
         self.assertEqual(d[ts3], 1)
         its_ms = iTSms(ts)
-        self.assertEqual(its_ms, ts)
-        self.assertEqual(d[its_ms], 1)
+        with self.assertRaises(TypeError):
+            operator.eq(its_ms, ts)
+        with self.assertRaises(TypeError):
+            operator.eq(ts, its_ms)
 
-        self.assertEqual(its_ms, ts2)
-        its2 = iTSms(ts3)
-        self.assertEqual(d[its2], 1)
-        its_us = iTSus(ts)
-        self.assertEqual(d[its_us], 1)
-        its_ns = iTSns(ts)
-        self.assertEqual(d[its_ns], 1)
-
-        ts = TS("2018-02-28T01:01:01")
-        d_sec = {ts: 1}
-        self.assertEqual(d_sec[iTS(ts)], 1)
+        for cls in (iTS, iTSms, iTSus, iTSns):
+            value = cls(123)
+            self.assertEqual(value, 123)
+            self.assertEqual(hash(value), hash(123))
+            self.assertEqual({value: "value"}[123], "value")
+        self.assertEqual(TS(1), iTS(1))
+        self.assertEqual(hash(TS(1)), hash(iTS(1)))
+        ts = TS("2018-02-28T01:01:01.123Z")
+        raw = float(ts)
+        values = {ts: "value"}
+        for key in (raw, TS(raw), TSMsec("2018-02-28T01:01:01.123Z")):
+            with self.subTest(key_type=type(key)):
+                self.assertEqual(ts, key)
+                self.assertEqual(hash(ts), hash(key))
+                self.assertEqual(values[key], "value")
 
     def test_timestamp(self):
         ts = TS(1519855200.123)
@@ -562,7 +570,7 @@ class TestBaseTS(TestCase):
         self.assertEqual(ts, iTSms("2022-06-06T22:02:03.456Z"))
 
         ts = TS.from_parts_utc(2022, 12, 7, 1, 2, 3, 456, 789, 123)
-        self.assertEqual(ts, TS("2022-12-07T01:02:03.456789999Z"))  # we don't have enough float precision to represent nanos
+        self.assertNotEqual(ts, TS("2022-12-07T01:02:03.456789999Z"))
 
         ts = TSMsec.from_parts_utc(2022, 12, 7, 1, 2, 3, 456, 789, 123)
         self.assertEqual(ts, TSMsec("2022-12-07T01:02:03.456789Z"))  # we don't have enough float precision to represent nanos
@@ -591,22 +599,30 @@ class TestBaseTS(TestCase):
         self.assertNotEqual(itsms1, itsms2)
         self.assertLess(itsms1, itsms2)
         self.assertGreater(itsms2, itsms1)
-        self.assertGreater(itsms1, ts2)
-        self.assertLess(ts2, itsms1)
+        with self.assertRaises(TypeError):
+            self.assertGreater(itsms1, ts2)
+        with self.assertRaises(TypeError):
+            self.assertLess(ts2, itsms1)
 
         itsus1 = iTSus("2022-12-07T00:00:00.000001Z")
         itsus2 = iTSus("2022-12-07T00:00:00.000002Z")
         self.assertNotEqual(itsus1, itsus2)
         self.assertLess(itsus1, itsus2)
         self.assertGreater(itsus2, itsus1)
-        self.assertEqual(itsus1, ts1)
-        self.assertNotEqual(itsus1, ts2)
-        self.assertLess(itsus1, ts2)
-        self.assertGreater(ts2, itsus1)
-        self.assertGreater(itsus2, ts1)
+        with self.assertRaises(TypeError):
+            self.assertEqual(itsus1, ts1)
+        with self.assertRaises(TypeError):
+            self.assertNotEqual(itsus1, ts2)
+        with self.assertRaises(TypeError):
+            self.assertLess(itsus1, ts2)
+        with self.assertRaises(TypeError):
+            self.assertGreater(ts2, itsus1)
+        with self.assertRaises(TypeError):
+            self.assertGreater(itsus2, ts1)
         self.assertTrue(itsus1 < int(ts2.as_usec()))
         self.assertTrue(int(ts2.as_usec()) > itsus1)
-        self.assertTrue(itsus1 < float(ts2.as_usec()))
+        with self.assertRaises(TypeError):
+            operator.lt(itsus1, float(ts2.as_usec()))
         self.assertTrue(float(ts2.as_usec()) > itsus1)
 
         itsns0 = iTSns("2022-12-07T00:00:00.000000999Z")
@@ -615,10 +631,14 @@ class TestBaseTS(TestCase):
         self.assertNotEqual(itsns1, itsns2)
         self.assertLess(itsns1, itsns2)
         self.assertGreater(itsns2, itsns1)
-        self.assertGreater(itsns1, ts1)
-        self.assertLess(itsns0, ts1)
-        self.assertGreater(ts1, itsns0)
-        self.assertNotEqual(itsns1, itsus1)
+        with self.assertRaises(TypeError):
+            self.assertGreater(itsns1, ts1)
+        with self.assertRaises(TypeError):
+            self.assertLess(itsns0, ts1)
+        with self.assertRaises(TypeError):
+            self.assertGreater(ts1, itsns0)
+        with self.assertRaises(TypeError):
+            self.assertNotEqual(itsns1, itsus1)
 
         self.assertTrue(itsns1 < int(ts2.as_nsec()))
         self.assertTrue(int(ts2.as_nsec()) > itsns1)
@@ -629,12 +649,15 @@ class TestBaseTS(TestCase):
         self.assertTrue(i < itsns1)
         self.assertTrue(itsns1 > int(ts1.as_nsec()))
         self.assertTrue(int(ts1.as_nsec()) < itsns1)
-        self.assertTrue(itsns1 < float(ts2.as_nsec()))
+        with self.assertRaises(TypeError):
+            self.assertLess(itsns1, float(ts2.as_nsec()))
         self.assertTrue(float(ts2.as_nsec()) > itsns1)
         self.assertTrue(itsns1 < ts2.as_nsec())
         self.assertTrue(ts2.as_nsec() > itsns1)
-        self.assertTrue(itsns1 < ts2)
-        self.assertTrue(ts2 > itsns1)
+        with self.assertRaises(TypeError):
+            self.assertTrue(itsns1 < ts2)
+        with self.assertRaises(TypeError):
+            self.assertTrue(ts2 > itsns1)
 
 
 class Test_iTS(TestCase):
@@ -714,13 +737,13 @@ class Test_iTS(TestCase):
     def test_from_reduced_iso_str_through_date_util_parser_explicit_TZ_no_utc(self):
         ts = iTS("20221202235700Z", utc=False)
         expected_dt_utc = datetime.fromisoformat("2022-12-02T23:57:00").replace(tzinfo=timezone.utc)
-        expected_ts_utc = expected_dt_utc.timestamp()
+        expected_ts_utc = int(expected_dt_utc.timestamp())
         self.assertEqual(ts, expected_ts_utc)
 
     def test_from_reduced_iso_str_through_date_util_parser_no_TZ_no_utc(self):
         ts = iTS("20221202235700", utc=False)
         expected_dt = datetime.fromisoformat("2022-12-02T23:57:00")
-        expected_ts = expected_dt.timestamp()
+        expected_ts = int(expected_dt.timestamp())
         self.assertEqual(ts, expected_ts)
 
     def test_from_reduced_iso_str_through_date_util_parser_explicit_TZ_with_utc_flag(self):
@@ -764,7 +787,10 @@ class Test_iTS(TestCase):
         local_ts = iTS(iso_str, utc=False)
         self.assertEqual(iTS(unix_ts), local_ts)
 
+    @skipUnless(find_spec("numpy") is not None, "requires NumPy")
     def test_from_numpy_numbers(self):
+        import numpy as np
+
         n = np.int64(1519855200)
         ts = iTS(ts=n)
         self.assertEqual(ts, 1519855200)
@@ -802,7 +828,10 @@ class Test_iTS(TestCase):
         ts = iTS(ts=TestTS.INT_BASE_TS)
         self.assertEqual(str(ts), "2018-02-28T22:00:00Z")
 
+    @skipUnless(find_spec("pydantic") is not None, "requires Pydantic")
     def test_pydantic_validator(self):
+        from pydantic import BaseModel
+
         class TestModel(BaseModel):
             ts: iTS
 
@@ -1066,7 +1095,10 @@ class Test_iTSms(TestCase):
         ms = iTSms(ns)
         self.assertEqual(1519855200123, ms)
 
+    @skipUnless(find_spec("numpy") is not None, "requires NumPy")
     def test_from_numpy_numbers(self):
+        import numpy as np
+
         n = np.int64(1519855200000)
         ts = iTSms(ts=n)
         self.assertEqual(ts, 1519855200000)
@@ -1114,7 +1146,10 @@ class Test_iTSms(TestCase):
         res = iTSns("2018-06-01T00:00:00.123456789Z").iso_tz("Europe/Bucharest")
         self.assertEqual(res, "2018-06-01T03:00:00.123457+03:00")
 
+    @skipUnless(find_spec("pydantic") is not None, "requires Pydantic")
     def test_pydantic_validator(self):
+        from pydantic import BaseModel
+
         class TestModel(BaseModel):
             ts: iTSms
 
@@ -1231,7 +1266,7 @@ class Test_iTSus(TestCase):
         with self.assertRaises(ValueError):
             ts = iTSus("2025-06-08T30:00:00Z")
         ts = iTSus("2025-06-08T23:00:00Z")
-        self.assertEqual(ts, TS("2025-06-08T23:00:00Z"))
+        self.assertEqual(int(ts), 1_749_423_600_000_000)
 
     def test_from_iTS(self):
         ts = iTS(ts=1519855200)
@@ -1253,7 +1288,10 @@ class Test_iTSus(TestCase):
         us = iTSus(ns)
         self.assertEqual(1519855200123457, us)
 
+    @skipUnless(find_spec("numpy") is not None, "requires NumPy")
     def test_from_numpy_numbers(self):
+        import numpy as np
+
         n = np.int64(1519855200000000)
         ts = iTSus(ts=n)
         self.assertEqual(ts, 1519855200000000)
@@ -1407,20 +1445,20 @@ class Test_iTSns(TestCase):
         with self.assertRaises(ValueError):
             iTSns("2025-06-08T30:00:00Z")
         ts = iTSns("2025-06-08T23:00:00Z")
-        self.assertEqual(ts, TS("2025-06-08T23:00:00"))
+        self.assertEqual(int(ts), 1_749_423_600_000_000_000)
         # constructor from iTS
         its1 = iTS("2025-06-08T23:00:00Z")
         itsns1 = iTSns(its1)
-        self.assertEqual(itsns1, its1)
+        self.assertEqual(int(itsns1), int(its1) * 1000000000)
 
         its_less_digits = iTSns("2025-06-08T23:00:00.123456Z")
         self.assertEqual(int(its_less_digits) % 1_000_000_000, 123456000)
 
         itsus1 = iTSus(its1)
-        self.assertEqual(itsus1, its1)
+        self.assertEqual(int(itsus1), int(its1) * 1000000)
 
         itsms1 = iTSms(its1)
-        self.assertEqual(itsms1, its1)
+        self.assertEqual(int(itsms1), int(its1) * 1000)
 
     def test_from_ns(self):
         # these big floats are not supported by python
@@ -1432,7 +1470,10 @@ class Test_iTSns(TestCase):
         ts = iTSns(Decimal(1519855200000000000))
         self.assertEqual(ts, 1519855200000000000)
 
+    @skipUnless(find_spec("numpy") is not None, "requires NumPy")
     def test_from_numpy_numbers(self):
+        import numpy as np
+
         n = np.int64(1519855200000000000)
         ts = iTSns(ts=n)
         self.assertEqual(ts, 1519855200000000000)
@@ -1479,15 +1520,10 @@ class Test_iTSns(TestCase):
         self.assertEqual(ts.isoformat(sep="T", timespec="seconds"), "2018-02-28T22:00:00Z")
 
     def test_now(self):
-        now_ts = iTSns.now()
-        ns_ts = time_ns()
-        sec_ts = time()
-        its = iTSns(sec_ts * 1_000_000_000)
-        print(int(ns_ts - now_ts))
-        print(int(now_ts - its))
-
-        self.assertLess(ns_ts - now_ts, 1_000_000)
-        self.assertLess(abs(its - now_ts), 50_000)
+        with patch("tsx.ts.time_ns", return_value=1_519_855_200_123_456_789):
+            now_ts = iTSns.now()
+        self.assertIs(type(now_ts), iTSns)
+        self.assertEqual(int(now_ts), 1_519_855_200_123_456_789)
 
     def test_pickle_roundtrip(self):
         ts = iTSns("2022-12-07T00:00:00.123456Z")

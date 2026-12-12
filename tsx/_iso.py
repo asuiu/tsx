@@ -1,6 +1,7 @@
 import re
 from datetime import datetime, timedelta, timezone
 
+from ._timestamp_native import _try_parse_ns  # pylint: disable=no-name-in-module
 from .ts import EPOCH_DT_UTC, SUBSEC_TS_RE, iTSns
 
 _FRACTIONAL_OFFSET = re.compile(r"([+-])([0-9]{2}(?::?[0-9]{2}){0,2})[.,]([0-9]+)\Z")
@@ -20,6 +21,9 @@ def parse_iso_ns(text: str, *, utc: bool = True) -> int:
 
     A comma or a longer clock fraction uses the legacy parser's microsecond precision.
     """
+    native = _try_parse_ns(text, utc)
+    if native is not None:
+        return native
     if len(text) <= 14:
         # Preserve the timezone resolution and avoid scaling datetime.timestamp() as a float.
         return _convert_datetime_to_ns(iTSns._parse_iso_datetime(text, utc))
@@ -69,13 +73,16 @@ def parse_iso_ns_strict(text: str) -> int:
     """Return epoch nanoseconds for an ISO timestamp with an explicit UTC offset."""
     if str.__contains__(text, "\0"):
         raise ValueError("ISO timestamps must not contain NUL characters")
+    native = _try_parse_ns(text, False)
+    if native is not None:
+        return native
     try:
         parsed = datetime.fromisoformat(text)
     except ValueError:
         if _UTC_DATE.fullmatch(text) is None:
             raise
-        parsed = iTSns._parse_iso_datetime(text, utc=False)
-    if parsed.tzinfo is None:
+        return parse_iso_ns(text)
+    if parsed.tzinfo is None and _UTC_DATE.fullmatch(text) is None:
         raise ValueError("ISO timestamp requires an explicit UTC offset")
     return parse_iso_ns(text)
 

@@ -1232,21 +1232,29 @@ wheels = [
 
 [[package]]
 name = "tsx"
-version = "0.4.0"
+version = "0.4.1"
 source = { editable = "." }
 dependencies = [
-    { name = "numpy" },
     { name = "python-dateutil" },
     { name = "pytz" },
 ]
 
+[package.optional-dependencies]
+numpy = [
+    { name = "numpy" },
+]
+
 [package.dev-dependencies]
+benchmark = [
+    { name = "numpy" },
+]
 build = [
     { name = "build" },
 ]
 dev = [
     { name = "build" },
     { name = "mypy" },
+    { name = "numpy" },
     { name = "pre-commit" },
     { name = "pydantic" },
     { name = "ruff" },
@@ -1254,28 +1262,35 @@ dev = [
     { name = "twine" },
 ]
 test = [
+    { name = "numpy" },
     { name = "pydantic" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "numpy", specifier = ">=1.8.0" },
+    { name = "numpy", marker = "extra == 'numpy'", specifier = ">=1.26" },
     { name = "python-dateutil", specifier = ">=2.8.2" },
     { name = "pytz", specifier = ">=2020.1" },
 ]
+provides-extras = ["numpy"]
 
 [package.metadata.requires-dev]
+benchmark = [{ name = "numpy", specifier = ">=1.26" }]
 build = [{ name = "build", specifier = "==1.6.1" }]
 dev = [
     { name = "build", specifier = "==1.6.1" },
     { name = "mypy" },
+    { name = "numpy", specifier = ">=1.26" },
     { name = "pre-commit" },
     { name = "pydantic", specifier = ">=2,<3" },
     { name = "ruff" },
     { name = "setuptools" },
     { name = "twine" },
 ]
-test = [{ name = "pydantic", specifier = ">=2,<3" }]
+test = [
+    { name = "numpy", specifier = ">=1.26" },
+    { name = "pydantic", specifier = ">=2,<3" },
+]
 
 [[package]]
 name = "twine"
