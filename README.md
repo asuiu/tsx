@@ -4,9 +4,35 @@
 
 [![Build Status](https://github.com/asuiu/tsx/actions/workflows/python-package.yml/badge.svg?branch=master)](https://github.com/asuiu/tsx/actions/workflows/python-package.yml)
 
-`tsx` provides Unix timestamps in seconds, milliseconds, microseconds and nanoseconds. It parses and formats ISO 8601 timestamps and supports timezone conversion and calendar arithmetic. [MIT license](https://github.com/asuiu/tsx/blob/master/LICENSE)
+`tsx` provides Unix timestamps in seconds, milliseconds, microseconds and nanoseconds. It parses and formats ISO 8601 timestamps and supports timezone conversion and calendar arithmetic. For high throughput, integer timestamp construction, common ISO parsing, formatting and comparisons run in compiled C++ extensions through the Python C API. [MIT license](https://github.com/asuiu/tsx/blob/master/LICENSE)
 
-### Performance vs. Python’s datetime
+## Installation
+
+```bash
+pip install tsx
+```
+
+Parsing and formatting work without NumPy. Install `tsx[numpy]` for NumPy array conversions:
+
+```bash
+pip install 'tsx[numpy]'
+```
+
+The release workflow targets CPython 3.12 through 3.15 and the free-threaded 3.14 and 3.15 builds. It also builds Linux x86-64 `manylinux_2_28` wheels for PyPy 3.12 and GraalPy 3.12 and 3.13.
+
+The NumPy extra requires a NumPy distribution compatible with your interpreter. The PyPy 8.1 wheel is tested without NumPy because NumPy does not provide wheels for that ABI.
+
+| Platform | Architectures | Wheel coverage |
+| --- | --- | --- |
+| Linux | x86-64, ARM64 | `manylinux_2_28` and `musllinux_1_2` |
+| macOS | x86-64, ARM64 | Separate wheels for each architecture |
+| Windows | x86-64, ARM64 | Windows ARM64 starts at CPython 3.13 |
+
+tsx requires both native extensions. Install a wheel that matches your interpreter and platform. If a wheel is unavailable, pip can build the source distribution with a C++ compiler, headers for your interpreter, and the build dependencies in `pyproject.toml`. Use `pip install --only-binary=:all: tsx` to skip source builds. For a Python-only installation, use `pip install 'tsx<0.4.0'`.
+
+## Benchmarks
+
+On the 30-thread run below, `iTSns` formatted Unix nanoseconds as ISO text at **19.34×** the throughput of the measured stdlib implementation and parsed ISO text to Unix nanoseconds at **24.01×**. Ordering two existing timestamps was slightly faster with `datetime`.
 
 The benchmark measures four operations: format a Unix nanosecond integer as ISO text, parse ISO text to a nanosecond count, extract that count from an existing timestamp as a plain `int`, and compare two existing timestamps.
 
@@ -37,29 +63,7 @@ To reproduce just the chart measurements on free-threaded Python, run:
 uv run --locked --python 3.15t python -X gil=0 testsPerformance/test_performance.py TestPerformance.test_timestamp_throughput
 ```
 
-### Installation
-
-```bash
-pip install tsx
-```
-
-Parsing and formatting work without NumPy. Install `tsx[numpy]` for NumPy array conversions:
-
-```bash
-pip install 'tsx[numpy]'
-```
-
-The release workflow targets CPython 3.12 through 3.15 and the free-threaded 3.14 and 3.15 builds. It also builds Linux x86-64 `manylinux_2_28` wheels for PyPy 3.12 and GraalPy 3.12 and 3.13.
-
-The NumPy extra requires a NumPy distribution compatible with your interpreter. The PyPy 8.1 wheel is tested without NumPy because NumPy does not provide wheels for that ABI.
-
-| Platform | Architectures | Wheel coverage |
-| --- | --- | --- |
-| Linux | x86-64, ARM64 | `manylinux_2_28` and `musllinux_1_2` |
-| macOS | x86-64, ARM64 | Separate wheels for each architecture |
-| Windows | x86-64, ARM64 | Windows ARM64 starts at CPython 3.13 |
-
-tsx requires both native extensions. Install a wheel that matches your interpreter and platform. If a wheel is unavailable, pip can build the source distribution with a C++ compiler, headers for your interpreter, and the build dependencies in `pyproject.toml`. Use `pip install --only-binary=:all: tsx` to skip source builds. For a Python-only installation, use `pip install 'tsx<0.4.0'`.
+## Usage
 
 #### Parse ISO timestamps as integers
 
@@ -90,7 +94,7 @@ assert parse_iso_ns_strict("1970-01-01T01:00:00.123456789+01:00") == 123_456_789
 
 The C++ parser handles common ISO forms directly, including `iTSns.from_iso()`. The installed package also retains compatibility parsing for additional forms.
 
-### Usage
+### Floating-point timestamps
 
 `TS` subclasses `float` and stores seconds since the Unix epoch. Use the integer timestamp classes when you need exact values in a fixed unit. [API quick reference](https://github.com/asuiu/tsx/blob/master/LLM-README.md)
 
@@ -107,7 +111,7 @@ TSMsec(ts: Union[int, float, str, datetime, date], prec: Literal["s", "ms"] = "m
     - If `prec=="s"` - the `ts` argument will be interpreted as nr of seconds since epoch,
     - If `prec=="ms"` - the `ts` argument will be interpreted as nr of milliseconds since epoch
 
-### Example:
+#### Example
 
 ```python
 ts = TS(ts="1519855200.123856", prec="s")
