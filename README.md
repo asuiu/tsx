@@ -4,7 +4,11 @@
 
 [![Build Status](https://github.com/asuiu/tsx/actions/workflows/python-package.yml/badge.svg?branch=master)](https://github.com/asuiu/tsx/actions/workflows/python-package.yml)
 
-`tsx` provides Unix timestamps in seconds, milliseconds, microseconds and nanoseconds. It parses and formats ISO 8601 timestamps and supports timezone conversion and calendar arithmetic. For high throughput, integer timestamp construction, common ISO parsing, formatting and comparisons run in compiled C++ extensions through the Python C API. [MIT license](https://github.com/asuiu/tsx/blob/master/LICENSE)
+**The fastest ISO 8601 ↔ Unix timestamp conversion in single & multi-threaded Python, ahead of `datetime` and `ciso8601` [(reproducible benchmarks)](#benchmarks).**
+
+`tsx` provides Unix timestamps in seconds, milliseconds, microseconds and nanoseconds. It parses and formats ISO 8601 timestamps and supports timezone conversion and calendar
+arithmetic. For high throughput, integer timestamp construction, common ISO parsing, formatting and comparisons run in compiled C++ extensions through the Python C
+API. [MIT license](https://github.com/asuiu/tsx/blob/master/LICENSE)
 
 ## Installation
 
@@ -18,17 +22,20 @@ Parsing and formatting work without NumPy. Install `tsx[numpy]` for NumPy array 
 pip install 'tsx[numpy]'
 ```
 
-The release workflow targets CPython 3.12 through 3.15 and the free-threaded 3.14 and 3.15 builds. It also builds Linux x86-64 `manylinux_2_28` wheels for PyPy 3.12 and GraalPy 3.12 and 3.13.
+The release workflow targets CPython 3.12 through 3.15 and the free-threaded 3.14 and 3.15 builds. It also builds Linux x86-64 `manylinux_2_28` wheels for PyPy 3.12 and GraalPy
+3.12 and 3.13.
 
 The NumPy extra requires a NumPy distribution compatible with your interpreter. The PyPy 8.1 wheel is tested without NumPy because NumPy does not provide wheels for that ABI.
 
-| Platform | Architectures | Wheel coverage |
-| --- | --- | --- |
-| Linux | x86-64, ARM64 | `manylinux_2_28` and `musllinux_1_2` |
-| macOS | x86-64, ARM64 | Separate wheels for each architecture |
-| Windows | x86-64, ARM64 | Windows ARM64 starts at CPython 3.13 |
+| Platform | Architectures | Wheel coverage                        |
+|----------|---------------|---------------------------------------|
+| Linux    | x86-64, ARM64 | `manylinux_2_28` and `musllinux_1_2`  |
+| macOS    | x86-64, ARM64 | Separate wheels for each architecture |
+| Windows  | x86-64, ARM64 | Windows ARM64 starts at CPython 3.13  |
 
-tsx requires both native extensions. Install a wheel that matches your interpreter and platform. If a wheel is unavailable, pip can build the source distribution with a C++ compiler, headers for your interpreter, and the build dependencies in `pyproject.toml`. Use `pip install --only-binary=:all: tsx` to skip source builds. For a Python-only installation, use `pip install 'tsx<0.4.0'`.
+tsx requires both native extensions. Install a wheel that matches your interpreter and platform. If a wheel is unavailable, pip can build the source distribution with a C++
+compiler, headers for your interpreter, and the build dependencies in `pyproject.toml`. Use `pip install --only-binary=:all: tsx` to skip source builds. For a Python-only
+installation, use `pip install 'tsx<0.4.0'`.
 
 ## Benchmarks
 
@@ -77,13 +84,18 @@ assert parse_iso_ms(text) == 123
 assert parse_iso_s(text) == 0
 ```
 
-Each function returns a Python `int` in the named unit. An explicit offset determines the instant. For timestamps without an offset, the default `utc=True` interprets the input as UTC. Pass `utc=False` to interpret a timestamp without an offset in the system's local timezone. The microsecond, millisecond, and second functions round down after UTC normalization, including for negative timestamps.
+Each function returns a Python `int` in the named unit. An explicit offset determines the instant. For timestamps without an offset, the default `utc=True` interprets the input as
+UTC. Pass `utc=False` to interpret a timestamp without an offset in the system's local timezone. The microsecond, millisecond, and second functions round down after UTC
+normalization, including for negative timestamps.
 
-A clock fraction written with a period and up to nine digits retains nanosecond precision on supported timestamps. Accepted comma-separated clock fractions and clock fractions longer than nine digits use the legacy microsecond precision. The integer parsers apply accepted fractional UTC offsets to nanosecond precision, truncating offset fractions beyond nine digits.
+A clock fraction written with a period and up to nine digits retains nanosecond precision on supported timestamps. Accepted comma-separated clock fractions and clock fractions
+longer than nine digits use the legacy microsecond precision. The integer parsers apply accepted fractional UTC offsets to nanosecond precision, truncating offset fractions beyond
+nine digits.
 
 #### Require an explicit UTC offset
 
-`parse_iso_ns_strict(text)` returns Unix nanoseconds as a Python `int`. The input must include `Z` or a signed numeric UTC offset. Invalid strings and timestamps without an offset raise `ValueError`. The precision rules are the same as for `parse_iso_ns`. A valid date and offset can produce a value outside the signed 64-bit nanosecond range.
+`parse_iso_ns_strict(text)` returns Unix nanoseconds as a Python `int`. The input must include `Z` or a signed numeric UTC offset. Invalid strings and timestamps without an offset
+raise `ValueError`. The precision rules are the same as for `parse_iso_ns`. A valid date and offset can produce a value outside the signed 64-bit nanosecond range.
 
 ```python
 from tsx import parse_iso_ns_strict
@@ -96,7 +108,8 @@ The C++ parser handles common ISO forms directly, including `iTSns.from_iso()`. 
 
 ### Floating-point timestamps
 
-`TS` subclasses `float` and stores seconds since the Unix epoch. Use the integer timestamp classes when you need exact values in a fixed unit. [API quick reference](https://github.com/asuiu/tsx/blob/master/LLM-README.md)
+`TS` subclasses `float` and stores seconds since the Unix epoch. Use the integer timestamp classes when you need exact values in a fixed
+unit. [API quick reference](https://github.com/asuiu/tsx/blob/master/LLM-README.md)
 
 The `TSMsec` is the same `TS` with the only difference that its constructor by default expects millisecond precision, i.e. number
 of milliseconds since epoch, while internally it stores a float number of seconds since Epoch.
@@ -382,7 +395,8 @@ After instantiation, the TSMsec instance is identical to TS instance, and it inc
 
 ### `iTS`
 
-`iTS` is an `int` subclass that stores Unix seconds. The integer timestamp classes share the formatting, timezone conversion and arithmetic methods of `BaseTS`. Their `timestamp()` method returns a `TS` in seconds.
+`iTS` is an `int` subclass that stores Unix seconds. The integer timestamp classes share the formatting, timezone conversion and arithmetic methods of `BaseTS`. Their `timestamp()`
+method returns a `TS` in seconds.
 
 ### `iTSms`
 
@@ -394,11 +408,20 @@ After instantiation, the TSMsec instance is identical to TS instance, and it inc
 
 ### `iTSns`
 
-`iTSns` is an `int` subclass that stores Unix nanoseconds. Its default ISO format includes nine fractional digits and a trailing `Z`. The resolution of `datetime.timedelta` operands is one microsecond.
+`iTSns` is an `int` subclass that stores Unix nanoseconds. Its default ISO format includes nine fractional digits and a trailing `Z`. The resolution of `datetime.timedelta`
+operands is one microsecond.
 
-`iTSns` accepts arbitrary Python integers as nanosecond counts. The native ISO parser and nanosecond formatter support calendar years 0000 through 9999, including `0000-01-01T00:00:00.999999999Z` and `9999-12-31T23:59:59.999999999Z`. The same range applies to `iTSns.iso_basic()`. Year zero requires UTC or an explicit UTC offset. Python `datetime` cannot represent year zero. Calendar operations can reject values outside their date range. For compatibility, `-(2**63)` formats as `NaTZ` with the default nanosecond formatter. Export to NumPy `int64` still checks the signed 64-bit range.
+`iTSns` accepts arbitrary Python integers as nanosecond counts. The native ISO parser and nanosecond formatter support calendar years 0000 through 9999, including
+`0000-01-01T00:00:00.999999999Z` and `9999-12-31T23:59:59.999999999Z`. The same range applies to `iTSns.iso_basic()`. Year zero requires UTC or an explicit UTC offset. Python
+`datetime` cannot represent year zero. Calendar operations can reject values outside their date range. For compatibility, `-(2**63)` formats as `NaTZ` with the default nanosecond
+formatter. Export to NumPy `int64` still checks the signed 64-bit range.
 
-All six comparison operators raise `TypeError` for timestamps in different units. Convert explicitly to a common unit first. Integer timestamp operators accept Python integers (including subclasses) as raw counts in their own unit and reject other plain numeric types. A foreign left operand can implement its own comparison without calling the timestamp operator. Integer timestamp hashes match the corresponding `int`. `TS` stores seconds, like `iTS`, and uses exact numeric equality. Sets and dictionaries can raise `TypeError` when different units have the same raw hash. Other mixed-unit entries can coexist in the same collection. `TSInterval` compares integer nanoseconds using the existing timestamp conversions, so its interval operations accept timestamps in different units. `TS` retains its existing microsecond rounding and `iTSns` retains individual nanoseconds; bounds that become equal after conversion raise `ValueError`.
+All six comparison operators raise `TypeError` for timestamps in different units. Convert explicitly to a common unit first. Integer timestamp operators accept Python integers
+(including subclasses) as raw counts in their own unit and reject other plain numeric types. A foreign left operand can implement its own comparison without calling the timestamp
+operator. Integer timestamp hashes match the corresponding `int`. `TS` stores seconds, like `iTS`, and uses exact numeric equality. Sets and dictionaries can raise `TypeError` when
+different units have the same raw hash. Other mixed-unit entries can coexist in the same collection. `TSInterval` compares integer nanoseconds using the existing timestamp
+conversions, so its interval operations accept timestamps in different units. `TS` retains its existing microsecond rounding and `iTSns` retains individual nanoseconds; bounds that
+become equal after conversion raise `ValueError`.
 
 ```python
 ms = iTSms(1_000)
@@ -408,13 +431,20 @@ assert len({ms, 1_000}) == 1
 assert ms.as_nsec() == iTSns(1_000_000_000)
 ```
 
-For integer timestamps, `isoformat` requires a single ASCII separator. `iso_basic` and `iso_date` accept an empty or single ASCII separator other than `%` or NUL, and `use_zulu` must be a `bool`. Invalid types raise `TypeError`; invalid separator values raise `ValueError`. Date-only formats and basic formats other than `iTSns.iso_basic()` support years 1000 through 9999.
+For integer timestamps, `isoformat` requires a single ASCII separator. `iso_basic` and `iso_date` accept an empty or single ASCII separator other than `%` or NUL, and `use_zulu`
+must be a `bool`. Invalid types raise `TypeError`; invalid separator values raise `ValueError`. Date-only formats and basic formats other than `iTSns.iso_basic()` support years
+1000 through 9999.
 
-All four integer timestamp classes use native C++ constructors and provide native `from_iso()`, `isoformat()` and `iso_basic()` methods. They accept arbitrary Python integers in their respective units. Use the timestamp constructor or `from_int()` for raw counts. Calling `int.__new__` directly with a timestamp class raises `TypeError`. [Python methods](https://github.com/asuiu/tsx/blob/master/tsx/ts.py) · [Native constructor and ISO methods](https://github.com/asuiu/tsx/blob/master/tsx/_timestamp_native.cpp)
+All four integer timestamp classes use native C++ constructors and provide native `from_iso()`, `isoformat()` and `iso_basic()` methods. They accept arbitrary Python integers in
+their respective units. Use the timestamp constructor or `from_int()` for raw counts. Calling `int.__new__` directly with a timestamp class raises
+`TypeError`. [Python methods](https://github.com/asuiu/tsx/blob/master/tsx/ts.py) · [Native constructor and ISO methods](https://github.com/asuiu/tsx/blob/master/tsx/_timestamp_native.cpp)
 
-The `iTSns` constructor reads NumPy `int64` scalars and ordinary `int` subclasses as raw nanosecond counts. For unit conversion, pass an instance of one integer timestamp class to another class's constructor. Registering a foreign numeric type as a virtual subclass of a timestamp class does not change its unit on the native path.
+The `iTSns` constructor reads NumPy `int64` scalars and ordinary `int` subclasses as raw nanosecond counts. For unit conversion, pass an instance of one integer timestamp class to
+another class's constructor. Registering a foreign numeric type as a virtual subclass of a timestamp class does not change its unit on the native path.
 
-Each class provides `from_int(value)` for a raw count in that class's unit, `from_str(text, utc=True)` for the constructor's text parsing rules, and `from_int64(value)` for a NumPy signed 64-bit scalar. `from_int` treats an integer timestamp argument as a raw count. For example, `iTSns.from_int(iTS(2))` stores two nanoseconds, while `iTSns(iTS(2))` stores two seconds.
+Each class provides `from_int(value)` for a raw count in that class's unit, `from_str(text, utc=True)` for the constructor's text parsing rules, and `from_int64(value)` for a NumPy
+signed 64-bit scalar. `from_int` treats an integer timestamp argument as a raw count. For example, `iTSns.from_int(iTS(2))` stores two nanoseconds, while `iTSns(iTS(2))` stores two
+seconds.
 
 For large conversions between NumPy and any integer timestamp class, install `tsx[numpy]` and pass the whole array or iterable.
 
@@ -429,7 +459,9 @@ restored = iTSns.to_int64_array(timestamps)  # writable ndarray with dtype=int64
 assert np.array_equal(restored, values)
 ```
 
-`from_int64_array` takes a one-dimensional signed 64-bit array in the selected class's unit. Strided and byte-swapped arrays work, with a copy when needed. Fill or filter masked arrays explicitly before converting, and keep the source and its backing memory unchanged during conversion. `to_int64_array` accepts raw integer counts, including objects with `__index__`, and raises `OverflowError` on values outside the signed 64-bit range. Both methods preserve the full signed 64-bit range.
+`from_int64_array` takes a one-dimensional signed 64-bit array in the selected class's unit. Strided and byte-swapped arrays work, with a copy when needed. Fill or filter masked
+arrays explicitly before converting, and keep the source and its backing memory unchanged during conversion. `to_int64_array` accepts raw integer counts, including objects with
+`__index__`, and raises `OverflowError` on values outside the signed 64-bit range. Both methods preserve the full signed 64-bit range.
 
 ```python
 import pickle
@@ -451,7 +483,8 @@ assert type(restored) is iTSns and restored == value
 
 #### Integer timestamp instance metadata
 
-Exact `iTS`, `iTSms`, `iTSus` and `iTSns` instances have a compact layout without an instance dictionary. Assigning an arbitrary attribute raises `AttributeError`, and `vars(value)` raises `TypeError`. Store metadata alongside the timestamp. `iTS`, `iTSms`, `iTSus` and `iTSns` are final: subclassing any of them raises `TypeError`.
+Exact `iTS`, `iTSms`, `iTSus` and `iTSns` instances have a compact layout without an instance dictionary. Assigning an arbitrary attribute raises `AttributeError`, and
+`vars(value)` raises `TypeError`. Store metadata alongside the timestamp. `iTS`, `iTSms`, `iTSus` and `iTSns` are final: subclassing any of them raises `TypeError`.
 
 ```python
 from tsx import iTSns
@@ -476,7 +509,8 @@ New pickles written with protocols 0–5 preserve the exact type and value. Hist
 
 ### `dTS`
 
-`dTS` is an immutable duration with both fixed and calendar components. It supports the existing compact/scalar interface, Python `timedelta`, and timedelta-style keyword arguments extended with integer `months` and `years`:
+`dTS` is an immutable duration with both fixed and calendar components. It supports the existing compact/scalar interface, Python `timedelta`, and timedelta-style keyword arguments
+extended with integer `months` and `years`:
 
 ```python
 from datetime import timedelta
@@ -490,16 +524,21 @@ dTS(years=1, months=2)
 dTS(months=1, days=2)  # calendar adjustment, then fixed-duration adjustment
 ```
 
-The positional `delta/unit` form and component keyword form cannot be mixed. Calendar months and years must be integers. All timestamp classes support `timestamp + delta`, `delta + timestamp`, and `timestamp - delta`, preserving the timestamp class and its native precision.
+The positional `delta/unit` form and component keyword form cannot be mixed. Calendar months and years must be integers. All timestamp classes support `timestamp + delta`,
+`delta + timestamp`, and `timestamp - delta`, preserving the timestamp class and its native precision.
 
 ### Releases
 
-GitHub Actions builds wheels on native x86-64 and ARM64 runners. It installs each wheel into a fresh environment and runs the test suite outside the checkout. The workflow also rebuilds a wheel from the source distribution and tests the rebuilt native wheel before publishing. On free-threaded CPython the smoke test verifies that importing the installed package leaves the GIL disabled.
+GitHub Actions builds wheels on native x86-64 and ARM64 runners. It installs each wheel into a fresh environment and runs the test suite outside the checkout. The workflow also
+rebuilds a wheel from the source distribution and tests the rebuilt native wheel before publishing. On free-threaded CPython the smoke test verifies that importing the installed
+package leaves the GIL disabled.
 
+Before the first release through Trusted Publishing, configure the GitHub environment `pypi` to allow version tags matching `v*`. In the PyPI project `tsx`, add a GitHub Actions
+Trusted Publisher for owner `asuiu`, repository `tsx`, workflow `python-package.yml`, and environment `pypi`.
+See [PyPI Trusted Publishing](https://docs.pypi.org/trusted-publishers/adding-a-publisher/).
 
-Before the first release through Trusted Publishing, configure the GitHub environment `pypi` to allow version tags matching `v*`. In the PyPI project `tsx`, add a GitHub Actions Trusted Publisher for owner `asuiu`, repository `tsx`, workflow `python-package.yml`, and environment `pypi`. See [PyPI Trusted Publishing](https://docs.pypi.org/trusted-publishers/adding-a-publisher/).
-
-Set the version in `pyproject.toml` and update [CHANGELOG.md](https://github.com/asuiu/tsx/blob/master/CHANGELOG.md). After the changes land on the default branch and pass CI, push the matching version tag. For version 0.4.1, use `v0.4.1`. A successful tag run publishes the wheels and source distribution to PyPI.
+Set the version in `pyproject.toml` and update [CHANGELOG.md](https://github.com/asuiu/tsx/blob/master/CHANGELOG.md). After the changes land on the default branch and pass CI, push
+the matching version tag. For version 0.4.1, use `v0.4.1`. A successful tag run publishes the wheels and source distribution to PyPI.
 
 To build a source archive and a wheel locally, run this command from the repository root. uv installs the build tools from `pyproject.toml` using `uv.lock`.
 

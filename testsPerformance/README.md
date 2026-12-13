@@ -4,21 +4,32 @@ The functional suite runs first. Each performance run then measures bisect, form
 
 Each throughput row shows calls per second for tsx and its live reference, plus the throughput difference. Negative percentages mean lower throughput. Bisect uses a list of plain integers as its reference, comparisons use two plain integers, and constructors call int on the same input type. An exact int input can be returned unchanged by int. ISO diagnostics use datetime. Its formatter emits at most six fractional digits and uses a UTC offset rather than Z, so the nanosecond formatting comparison is a speed reference with different output.
 
-### README comparison with datetime
+## README benchmarks
 
-The published run used tsx 0.4.1 (commit `e31fcd1`), Ubuntu 26.04 x86-64, CPython 3.15.2t with the GIL disabled, and an Intel Core Ultra 9 275HX with 24 logical CPUs available. Each worker builds 32 UTC-aware values one second apart, with the same microsecond fraction and its own fixed-offset timezone. Inputs and pools are prepared outside the timed interval. The operations are:
-
-- Parse the same six-digit ISO strings and obtain a Python integer in Unix nanoseconds. For datetime, subtract the UTC epoch and compute `(delta.days * 86400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1_000`. For tsx, use `iTSns(text)` directly (an `int` subclass), or `int(iTSus(text)) * 1000`. The integer arithmetic avoids floating-point rounding; datetime input precision is microseconds.
-- Format the same plain integers (Unix nanoseconds) as UTC strings with six fractional digits and a trailing `Z`. The inputs are exact multiples of 1,000 ns. The stdlib path uses `seconds, nanos = divmod(ns, 1_000_000_000)` followed by `datetime.fromtimestamp(seconds, timezone.utc).replace(tzinfo=None, microsecond=nanos // 1000).isoformat() + "Z"`. tsx uses `iTSus(ns // 1000).isoformat()` or `iTSns(ns).isoformat(timespec="microseconds")`. Each worker checks every formatted string against the expected ISO text before timing.
-- Extract Unix nanoseconds from prebuilt objects. For `iTSns`, time `int(value)`. For `iTSus`, time `int(value) * 1000`. For datetime, time subtraction of the epoch and the same exact nanosecond calculation as in the parsing case. Both parsing and extraction are checked against the expected integer counts before timing.
-- Compare prebuilt objects of the same type using `left < right`. Each batch has 16 true and 16 false outcomes. The datetime pairs use the same timezone object within each worker.
-
-Workers warm up, synchronize at a barrier and run batches of 256 operations for at least 0.6 seconds. Aggregate throughput divides total completed operations by elapsed wall time through the last worker. Each operation runs sequentially for each implementation, with six samples and balanced implementation order. The chart divides each implementation’s median by the corresponding datetime median. These figures include Python loop overhead and describe this workload and machine.
-
-The full suite includes these cases. To reproduce just the README measurements from the repository root:
+Run from the repository root on free-threaded CPython with `PYTHON_GIL` unset. Each benchmark starts a fresh process. The second command installs ciso8601 only in the temporary benchmark environment. Do not force `-X gil=0`: that would override the interpreter's default response to importing the extension.
 
 ```bash
-uv run --locked --python 3.15t python -X gil=0 testsPerformance/test_performance.py TestPerformance.test_timestamp_throughput > datetime-local.csv
+uv run --locked --python 3.15t python testsPerformance/test_performance.py TestPerformance.test_timestamp_throughput > datetime-local.csv
+uv run --locked --python 3.15t --with ciso8601==2.4.1 python -c 'from testsPerformance.test_performance import timestamp_benchmark; timestamp_benchmark(True)' > ciso8601-local.csv
 ```
 
-The [published CSV](../docs/benchmarks/datetime.csv) is a snapshot for the figures. Performance checks continue to use live references. To regenerate the SVG and interactive HTML from that CSV, run `uv run docs/benchmarks/render.py` with Chrome available to Kaleido.
+The published run used tsx 0.4.1 on Linux, CPython 3.15.2t and an Intel Core Ultra 9 275HX with 24 logical CPUs available. The [first process](../docs/benchmarks/datetime.csv) alternates tsx and datetime, with the GIL disabled. The [second process](../docs/benchmarks/ciso8601.csv) starts with the GIL disabled and records it enabled after importing ciso8601 2.4.1. Only the ISO → Unix row times `ciso8601.parse_datetime`. The remaining rows measure datetime operations in that process. Both charts use the same tsx samples from the first process.
+
+Each worker prepares 32 UTC timestamps one second apart. The inputs for each unit have matching precision:
+
+| Class | Unix integer unit | Example input and expected output |
+| --- | --- | --- |
+| `iTS` | seconds | `2024-01-02T03:04:00Z` |
+| `iTSms` | milliseconds | `2024-01-02T03:04:00.123Z` |
+| `iTSns` | nanoseconds | `2024-01-02T03:04:00.123456Z` |
+
+Nanosecond counts are multiples of 1,000 because datetime stores at most six fractional digits. The benchmark checks the result of every operation before timing.
+
+- **ISO → Unix:** construct the corresponding tsx integer subclass, or call the bound `datetime.fromisoformat` or `ciso8601.parse_datetime` function and convert its return value to an exact integer in that unit. The reference subtracts the epoch using `timezone.utc` and combines days, seconds and microseconds without floats. This measures the complete conversion, not parser-only speed.
+- **Unix → ISO:** construct the tsx object and call `isoformat()` (with `timespec="microseconds"` for `iTSns`). The reference calls `datetime.fromtimestamp` with integer seconds, restores any fractional part from `divmod`, removes the timezone and appends `Z`. All implementations emit identical strings for each unit.
+- **Object → Unix:** call `int(value)` or use the same epoch arithmetic on prebuilt datetime objects.
+- **Comparison:** evaluate `left < right` on prebuilt pairs in the same unit. The datetime pairs share a UTC timezone.
+
+Workers warm up, synchronize at a barrier and run batches of 256 operations for at least 0.6 seconds. Aggregate throughput divides total completed operations by elapsed wall time through the last worker. Each chart divides the highest of six tsx rates by the highest of six reference rates for the same unit, operation and thread count. Results include Python loop overhead. Bars start at 1× on a logarithmic axis, so 0.5× and 2× extend equally far in opposite directions.
+
+To regenerate both SVGs and interactive HTML files, place the two CSVs in `docs/benchmarks/` as `datetime.csv` and `ciso8601.csv`, then run `uv run docs/benchmarks/render.py` with Chrome available to Kaleido.
