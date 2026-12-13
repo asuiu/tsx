@@ -39,36 +39,16 @@ installation, use `pip install 'tsx<0.4.0'`.
 
 ## Benchmarks
 
-On the 30-thread run below, `iTSns` formatted Unix nanoseconds as ISO text at **19.34×** the throughput of the measured stdlib implementation and parsed ISO text to Unix nanoseconds at **24.01×**. Ordering two existing timestamps was slightly faster with `datetime`.
+**tsx was fastest at converting between ISO 8601 and Unix timestamps** in seconds, milliseconds and nanoseconds, on both 1 and 30 threads.
+It also extracted Unix integers faster than `datetime`. Comparing two timestamps was nearly a tie.
 
-The benchmark measures four operations: format a Unix nanosecond integer as ISO text, parse ISO text to a nanosecond count, extract that count from an existing timestamp as a plain `int`, and compare two existing timestamps.
+![Throughput relative to datetime with the GIL disabled, by timestamp unit and thread count.](docs/benchmarks/datetime.svg)
 
-![Throughput relative to datetime on 1 and 30 threads.](docs/benchmarks/datetime.svg)
+![Throughput relative to ciso8601 for ISO to Unix and datetime for the other three operations, after ciso8601 enabled the GIL.](docs/benchmarks/ciso8601.svg)
 
-**Million operations per second**, median of six samples per cell. Parentheses show the ratio to `datetime` at the same thread count.
+*For ISO → Unix, tsx was 1.52–2.35× faster than `ciso8601` even on one thread. Importing `ciso8601` 2.4.1 enabled the GIL, limiting multithreaded performance.*
 
-| Operation | Threads | datetime | iTSus | iTSns |
-| --- | ---: | ---: | ---: | ---: |
-| Integer Unix ns → ISO text | 1 | 2.24 | 10.07 (4.49×) | 11.12 (4.96×) |
-|  | 30 | 3.22 | 55.94 (17.39×) | 62.20 (19.34×) |
-| ISO text → integer Unix ns | 1 | 3.00 | 10.63 (3.55×) | 15.79 (5.27×) |
-|  | 30 | 3.24 | 52.93 (16.33×) | 77.83 (24.01×) |
-| Existing timestamp → plain Unix ns int | 1 | 8.84 | 30.65 (3.47×) | 55.62 (6.29×) |
-|  | 30 | 45.97 | 154.35 (3.36×) | 276.03 (6.00×) |
-| `left < right` | 1 | 73.88 | 74.45 (1.01×) | 73.31 (0.99×) |
-|  | 30 | 338.74 | 333.90 (0.99×) | 332.05 (0.98×) |
-
-The stdlib formatting path splits Unix nanoseconds into integer seconds and a remainder, calls `datetime.fromtimestamp(seconds, timezone.utc)`, restores microseconds and emits the same UTC text with a trailing `Z`.
-
-Measured on an Intel Core Ultra 9 275HX running Linux with tsx 0.4.1 and CPython 3.15.2t, GIL disabled. The process had 24 logical CPUs available. The 30-thread figures are aggregate throughput. All inputs have six fractional digits and an explicit UTC offset. Parsing with `iTSns(text)` returns an `int` subclass whose value is already Unix nanoseconds. The separate extraction row measures `int(value)` for a prebuilt `iTSns`, `int(value) * 1000` for `iTSus`, and exact integer arithmetic on the difference from the UTC epoch for datetime. Inputs are microsecond-aligned so every implementation can produce identical text.
-
-[Interactive Plotly chart](docs/benchmarks/datetime.html) (download and open in a browser with internet access) · [Raw samples](docs/benchmarks/datetime.csv) · [Benchmark source: `datetime_throughput()`](testsPerformance/test_performance.py) · [Reproduce these measurements](testsPerformance/README.md#readme-comparison-with-datetime)
-
-To reproduce just the chart measurements on free-threaded Python, run:
-
-```bash
-uv run --locked --python 3.15t python -X gil=0 testsPerformance/test_performance.py TestPerformance.test_timestamp_throughput
-```
+[Full results and methodology](testsPerformance/README.md#readme-benchmarks)
 
 ## Usage
 
@@ -505,7 +485,9 @@ else:
     raise AssertionError("Unexpected instance dictionary")
 ```
 
-New pickles written with protocols 0–5 preserve the exact type and value. Historical integer timestamp pickles written with protocol 0 or 1 can call `int.__new__` during loading and raise `TypeError`. Historical pickles with arbitrary instance attributes can also fail to load into the compact types. To migrate them, read them with the version that wrote them and export the timestamp values and metadata separately.
+New pickles written with protocols 0–5 preserve the exact type and value. Historical integer timestamp pickles written with protocol 0 or 1 can call `int.__new__` during loading
+and raise `TypeError`. Historical pickles with arbitrary instance attributes can also fail to load into the compact types. To migrate them, read them with the version that wrote
+them and export the timestamp values and metadata separately.
 
 ### `dTS`
 

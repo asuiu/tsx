@@ -229,46 +229,60 @@ def threaded_cases() -> Iterator[tuple[str, Callable[[], Callable[[], object]], 
             yield (f"{name}({source} value)", partial(construct_number, cls, input_type), f"int({source})", partial(construct_number, int, input_type))
 
 
-def datetime_throughput(operations: tuple[str, ...] = ("parse", "format", "unix_ns", "compare")) -> Iterator[tuple[str, int, str, int, float]]:
-    """Measure timestamp objects against aware datetimes, returning operations/second per sample."""
-    # The loop and its operands are local to each worker. The constructor and
-    # classmethod spellings below are the public calls a user would write.
-    delta_ns = "(delta.days * 86400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1000"
-    expressions = {
-        "parse": {datetime: f"delta = cls.fromisoformat(text) - epoch; result = {delta_ns}", tsx.iTSus: "result = int(cls(text)) * 1000", tsx.iTSns: "result = cls(text)"},
-        "format": {
-            datetime: 'seconds, nanos = divmod(ns, 1_000_000_000); result = cls.fromtimestamp(seconds, utc).replace(tzinfo=None, microsecond=nanos // 1000).isoformat() + "Z"',
-            tsx.iTSus: "result = cls(ns // 1000).isoformat()",
-            tsx.iTSns: 'result = cls(ns).isoformat(timespec="microseconds")',
-        },
-        "unix_ns": {datetime: f"delta = value - epoch; result = {delta_ns}", tsx.iTSus: "result = int(value) * 1000", tsx.iTSns: "result = int(value)"},
+def timestamp_benchmark(use_ciso: bool = False) -> None:
+    """Print per-unit samples. Run ciso8601 separately to isolate its GIL setting."""
+    from importlib import import_module
+
+    gil_enabled = getattr(sys, "_is_gil_enabled", lambda: True)
+    if use_ciso and gil_enabled():
+        raise RuntimeError("Start with the GIL disabled")
+    parse = import_module("ciso8601").parse_datetime if use_ciso else datetime.fromisoformat
+    units = {
+        tsx.iTS: (1, 0, "seconds", "delta.days * 86400 + delta.seconds"),
+        tsx.iTSms: (1000, 123000, "milliseconds", "(delta.days * 86400 + delta.seconds) * 1000 + delta.microseconds // 1000"),
+        tsx.iTSns: (10**9, 123456, "microseconds", "(delta.days * 86400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1000"),
     }
 
-    def rate(operation: str, cls: type, workers: int) -> float:
+    def rate(operation: str, unit: type[tsx.ts.iBaseTS], cls: type, workers: int) -> float:
+        scale, micros, precision, delta_expr = units[unit]
+        if cls is datetime:
+            if scale == 1:
+                fmt = 'result = cls.fromtimestamp(raw, utc).replace(tzinfo=None).isoformat() + "Z"'
+            else:
+                fraction = "part * 1000" if scale == 1000 else "part // 1000"
+                fmt = (
+                    f"seconds, part = divmod(raw, {scale}); "
+                    f"result = cls.fromtimestamp(seconds, utc).replace(tzinfo=None, microsecond={fraction})"
+                    f'.isoformat(timespec="{precision}") + "Z"'
+                )
+            decode = f"delta = parse(text) - epoch; result = {delta_expr}"
+            extract = f"delta = value - epoch; result = {delta_expr}"
+        else:
+            fmt = 'result = cls(raw).isoformat(timespec="microseconds")' if unit is tsx.iTSns else "result = cls(raw).isoformat()"
+            decode = "result = cls(text)"
+            extract = "result = int(value)"
         start = [0.0]
         barrier = Barrier(workers, action=lambda: start.__setitem__(0, perf_counter()), timeout=30)
 
         def worker() -> tuple[int, float]:
             try:
-                zone = timezone(timedelta(0), "UTC")
-                dates = [datetime(2024, 1, 2, 3, 4, second, 123456, zone) for second in range(32)]
-                texts = [value.replace(tzinfo=None).isoformat() + "Z" for value in dates]
-                counts = [1_704_164_640_123_456_000 + second * 1_000_000_000 for second in range(32)]
-                values = dates if cls is datetime else [cls(text) for text in texts]
+                dates = [datetime(2024, 1, 2, 3, 4, second, micros) for second in range(32)]
+                texts = [value.isoformat(timespec=precision) + "Z" for value in dates]
+                counts = [(1_704_164_640 + second) * scale + micros * scale // 1_000_000 for second in range(32)]
+                values = [parse(text) for text in texts] if cls is datetime else [cls(text) for text in texts]
                 pairs = list(zip(values, reversed(values)))
-                # Compile identical loop scaffolding for each timed operation.
-                env = dict(cls=cls, texts=texts, values=values, pairs=pairs, epoch=datetime(1970, 1, 1, tzinfo=zone))
+                env = dict(cls=cls, parse=parse, texts=texts, values=values, pairs=pairs, counts=counts, utc=timezone.utc, epoch=datetime(1970, 1, 1, tzinfo=timezone.utc))
                 if operation == "compare":
+                    if [left < right for left, right in pairs] != [a < b for a, b in zip(counts, reversed(counts))]:
+                        raise AssertionError("Unexpected ordering")
                     stmt = "for left, right in pairs: left < right"
                 else:
-                    body = expressions[operation][cls]
-                    env.update(counts=counts, utc=timezone.utc)
-                    loop = {"parse": "text in texts", "format": "ns in counts", "unix_ns": "value in values"}[operation]
+                    loop, body = {"parse": ("text in texts", decode), "format": ("raw in counts", fmt), "unix": ("value in values", extract)}[operation]
+                    stmt = f"for {loop}: {body}"
                     validation = env.copy()
-                    exec(f"results = []\nfor {loop}: {body}; results.append(result)", validation)
+                    exec(f"results = []\n{stmt}; results.append(result)", validation)
                     if validation["results"] != (texts if operation == "format" else counts):
                         raise AssertionError(f"{cls.__name__} failed {operation}")
-                    stmt = f"for {loop}: {body}"
                 timer = timeit.Timer(stmt, globals=env)
                 # inner() avoids timeit's process-wide GC toggling on concurrent threads.
                 batch = timer.inner  # type: ignore[attr-defined]
@@ -290,15 +304,17 @@ def datetime_throughput(operations: tuple[str, ...] = ("parse", "format", "unix_
             results = [job.result() for job in jobs]
         return sum(count for count, _ in results) / (max(end for _, end in results) - start[0])
 
+    writer = csv.writer(sys.stdout, lineterminator="\n")
+    writer.writerow(("operation", "threads", "unit", "implementation", "sample", "ops_per_second", "gil_enabled"))
     for workers in (1, 30):
-        for operation in operations:
-            classes = (datetime, tsx.iTSus, tsx.iTSns)
-            for repeat in range(6):
-                # Rotate and reverse so every class runs in each position twice.
-                offset = repeat % 3
-                order = classes[offset:] + classes[:offset]
-                for cls in order if repeat < 3 else reversed(order):
-                    yield operation, workers, cls.__name__, repeat + 1, rate(operation, cls, workers)
+        for operation in ("format", "parse", "unix", "compare"):
+            for unit in units:
+                for repeat in range(6):
+                    order = (datetime, unit) if repeat % 2 == 0 else (unit, datetime)
+                    for cls in (datetime,) if use_ciso else order:
+                        name = "ciso8601" if use_ciso and operation == "parse" else cls.__name__
+                        result = rate(operation, unit, cls, workers)
+                        writer.writerow((operation, workers, unit.__name__, name, repeat + 1, round(result), gil_enabled()))
 
 
 def run_diagnostics() -> None:
@@ -415,10 +431,7 @@ class TestPerformance(unittest.TestCase):
 
     def test_timestamp_throughput(self) -> None:
         """Print the measurements behind the README charts as CSV."""
-        writer = csv.writer(sys.stdout, lineterminator="\n")
-        writer.writerow(("operation", "threads", "implementation", "sample", "ops_per_second"))
-        for op, workers, name, repeat, rate in datetime_throughput():
-            writer.writerow((op, workers, name, repeat, round(rate)))
+        timestamp_benchmark()
 
 
 if __name__ == "__main__":

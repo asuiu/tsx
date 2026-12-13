@@ -6,6 +6,38 @@ Each throughput row shows calls per second for tsx and its live reference, plus 
 
 ## README benchmarks
 
+On one thread, tsx converted ISO to Unix at **1.60–2.45×** the peak throughput of `datetime` and formatted Unix integers as ISO at **4.54–5.89×**. With 30 threads the ranges were
+**1.59–2.38×** and **19.59–23.89×**, respectively.
+
+For ISO → Unix, tsx achieved **1.52–2.35×** the peak throughput of `ciso8601` plus integer conversion on one thread and **9.10–14.10×** on 30 threads.
+
+**Peak throughput in millions of operations per second.** 1T and 30T mean one and 30 threads. Bars extend left of 1× when tsx is slower and right when it is faster.
+
+| Operation      | Unit    | tsx 1T | datetime 1T | ciso8601† 1T | tsx 30T | datetime 30T | ciso8601† 30T |
+|----------------|---------|-------:|------------:|-------------:|--------:|-------------:|--------------:|
+| Unix → ISO     | `iTS`   |  13.19 |        2.91 |         2.74 | 77.23 |         3.31 |          2.48 |
+|                | `iTSms` |  13.11 |        2.23 |         2.22 | 77.30 |         3.24 |          2.05 |
+|                | `iTSns` |  11.59 |        2.13 |         2.07 | 64.29 |         3.28 | 2.02 |
+| ISO → Unix     | `iTS`   |  16.15 | 10.10 |        10.65 |   78.38 | 49.37 | 8.61 |
+|                | `iTSms` |  15.44 |         7.00 |          6.72 | 76.57 | 33.85 | 5.94 |
+|                | `iTSns` |  16.36 |        6.68 |          6.96 | 83.58 | 35.06 | 5.93 |
+| Object → Unix  | `iTS`   |  54.57 |       14.82 |        13.93 | 276.09 | 75.01 |         12.62 |
+|                | `iTSms` |  56.23 |        8.99 | 8.97 | 268.10 | 46.38 | 6.98 |
+|                | `iTSns` |  55.61 | 9.17 |         8.54 | 262.56 | 43.84 | 6.39 |
+| `left < right` | `iTS`   |  76.67 |       75.81 | 62.97 | 337.99 | 344.93 | 61.73 |
+|                | `iTSms` |  75.76 | 76.51 | 72.15 | 338.13 | 342.14 | 59.67 |
+|                | `iTSns` |  76.38 |        75.11 | 69.69 | 333.23 | 338.22 | 65.00 |
+
+† **GIL behavior:** Both processes started with the GIL disabled. Importing `ciso8601` 2.4.1 enabled it, limiting parallel execution of the parsing loop. Importing `tsx` 0.4.1 left
+it disabled, so multiple threads could run the loop concurrently. The ciso8601 columns measure `ciso8601.parse_datetime` plus conversion to a Unix integer for **ISO → Unix**. For
+the other three operations they show **stdlib `datetime` with the GIL enabled**. `ciso8601` has no ISO formatter.
+
+[Benchmark source](test_performance.py) · [datetime samples](../docs/benchmarks/datetime.csv) · [ciso8601 samples](../docs/benchmarks/ciso8601.csv)
+
+Download the interactive charts for [datetime](../docs/benchmarks/datetime.html) and [ciso8601](../docs/benchmarks/ciso8601.html) and open them in a browser with internet access.
+
+### Methodology and reproduction
+
 Run from the repository root on free-threaded CPython with `PYTHON_GIL` unset. Each benchmark starts a fresh process. The second command installs ciso8601 only in the temporary benchmark environment. Do not force `-X gil=0`: that would override the interpreter's default response to importing the extension.
 
 ```bash
