@@ -12,7 +12,7 @@ import tracemalloc
 import unittest
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 from threading import Barrier
@@ -20,6 +20,7 @@ from time import perf_counter
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -27,6 +28,7 @@ import tsx  # noqa: E402
 from tsx.ts import dTS  # noqa: E402
 
 ARGS = {
+    "as_tz_date": "zone",
     "iso_tz": "utc",
     "as_iso_tz": "utc",
     "floor": "10",
@@ -60,6 +62,34 @@ def cases() -> Iterator[tuple[str, str, dict[str, object], str | None]]:
         cls = getattr(tsx, name)
         if not inspect.isclass(cls):
             continue
+        if cls is tsx.TZ:
+            env = {"cls": cls, "a": tsx.TZ.RO}
+            for method, expr in {
+                "constructor": 'cls("RO")',
+                "from_code": 'cls.from_code("RO")',
+                "from_iana": 'cls.from_iana("Europe/Bucharest")',
+                "from_cldr": 'cls.from_cldr("robuh")',
+                "for_country": 'cls.for_country("RO")',
+            }.items():
+                yield f"{name}.{method}", expr, env, None
+            for field in ("code", "iana_name", "country_code", "zone", "cldr_id", "description", "aliases", "since"):
+                yield f"{name}.{field}", f"a.{field}", env, None
+            continue
+        if issubclass(cls, tsx.Date):
+            key = "20240229" if cls is tsx.NaiveDate else "20240229RO"
+            sample = cls(key)  # pylint: disable=not-callable
+            env = {"cls": cls, "a": sample, "key": key, "text": str(sample), "zone": tsx.TZ.RO, "day": sample.date}
+            for method, expr in {"constructor": "cls(text)", "parse": "cls.parse(text)", "from_key": "cls.from_key(key)", "today": "cls.today(zone)", "str": "str(a)"}.items():
+                yield f"{name}.{method}", expr, env, None
+            for field in ("date", "tz", "compact()", "to_key()", "next()", "previous()"):
+                yield f"{name}.{field.removesuffix('()')}", f"a.{field}", env, None
+            if cls is tsx.NaiveDate:
+                yield "NaiveDate.in_tz", "a.in_tz(zone)", env, None
+            elif cls is tsx.TZDate:
+                yield "TZDate.from_date", "cls.from_date(day, zone)", env, None
+                for field in ("zone", "year", "month", "day", "start", "end", "duration"):
+                    yield f"TZDate.{field}", f"a.{field}", env, None
+            continue
         provider = issubclass(cls, tsx.iTSBaseProvider)
         interval = cls is tsx.TSInterval
         raw = 1700000000
@@ -77,6 +107,7 @@ def cases() -> Iterator[tuple[str, str, dict[str, object], str | None]]:
             raw=raw,
             j=raw + 1,
             utc=timezone.utc,
+            zone=tsx.TZ.RO,
             text="2024-01-02T03:04:05.123456789Z",
             scalar=np.int64(raw),
             array=np.arange(32, dtype=np.int64),
@@ -229,6 +260,34 @@ def threaded_cases() -> Iterator[tuple[str, Callable[[], Callable[[], object]], 
             yield (f"{name}({source} value)", partial(construct_number, cls, input_type), f"int({source})", partial(construct_number, int, input_type))
 
 
+def _measure_throughput(prepare: Callable[[], tuple[timeit.Timer, int]], workers: int) -> float:
+    start = [0.0]
+    barrier = Barrier(workers, action=lambda: start.__setitem__(0, perf_counter()), timeout=30)
+
+    def worker() -> tuple[int, float]:
+        try:
+            timer, size = prepare()
+            # inner() avoids timeit's process-wide GC toggling on concurrent threads.
+            batch = timer.inner  # type: ignore[attr-defined]
+            batch(range(8), perf_counter)
+        except BaseException:
+            barrier.abort()
+            raise
+        barrier.wait()
+        count = 0
+        end = perf_counter()
+        while end < start[0] + 0.6:
+            batch(range(8), perf_counter)
+            count += 8 * size
+            end = perf_counter()
+        return count, end
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        jobs = [pool.submit(worker) for _ in range(workers)]
+        results = [job.result() for job in jobs]
+    return sum(count for count, _ in results) / (max(end for _, end in results) - start[0])
+
+
 def timestamp_benchmark(use_ciso: bool = False) -> None:
     """Print per-unit samples. Run ciso8601 separately to isolate its GIL setting."""
     from importlib import import_module
@@ -261,48 +320,28 @@ def timestamp_benchmark(use_ciso: bool = False) -> None:
             fmt = 'result = cls(raw).isoformat(timespec="microseconds")' if unit is tsx.iTSns else "result = cls(raw).isoformat()"
             decode = "result = cls(text)"
             extract = "result = int(value)"
-        start = [0.0]
-        barrier = Barrier(workers, action=lambda: start.__setitem__(0, perf_counter()), timeout=30)
 
-        def worker() -> tuple[int, float]:
-            try:
-                dates = [datetime(2024, 1, 2, 3, 4, second, micros) for second in range(32)]
-                texts = [value.isoformat(timespec=precision) + "Z" for value in dates]
-                counts = [(1_704_164_640 + second) * scale + micros * scale // 1_000_000 for second in range(32)]
-                values = [parse(text) for text in texts] if cls is datetime else [cls(text) for text in texts]
-                pairs = list(zip(values, reversed(values)))
-                env = dict(cls=cls, parse=parse, texts=texts, values=values, pairs=pairs, counts=counts, utc=timezone.utc, epoch=datetime(1970, 1, 1, tzinfo=timezone.utc))
-                if operation == "compare":
-                    if [left < right for left, right in pairs] != [a < b for a, b in zip(counts, reversed(counts))]:
-                        raise AssertionError("Unexpected ordering")
-                    stmt = "for left, right in pairs: left < right"
-                else:
-                    loop, body = {"parse": ("text in texts", decode), "format": ("raw in counts", fmt), "unix": ("value in values", extract)}[operation]
-                    stmt = f"for {loop}: {body}"
-                    validation = env.copy()
-                    exec(f"results = []\n{stmt}; results.append(result)", validation)
-                    if validation["results"] != (texts if operation == "format" else counts):
-                        raise AssertionError(f"{cls.__name__} failed {operation}")
-                timer = timeit.Timer(stmt, globals=env)
-                # inner() avoids timeit's process-wide GC toggling on concurrent threads.
-                batch = timer.inner  # type: ignore[attr-defined]
-                batch(range(8), perf_counter)
-            except BaseException:
-                barrier.abort()
-                raise
-            barrier.wait()
-            count = 0
-            end = perf_counter()
-            while end < start[0] + 0.6:
-                batch(range(8), perf_counter)
-                count += 8 * len(values)
-                end = perf_counter()
-            return count, end
+        def prepare() -> tuple[timeit.Timer, int]:
+            dates = [datetime(2024, 1, 2, 3, 4, second, micros) for second in range(32)]
+            texts = [value.isoformat(timespec=precision) + "Z" for value in dates]
+            counts = [(1_704_164_640 + second) * scale + micros * scale // 1_000_000 for second in range(32)]
+            values = [parse(text) for text in texts] if cls is datetime else [cls(text) for text in texts]
+            pairs = list(zip(values, reversed(values)))
+            env = dict(cls=cls, parse=parse, texts=texts, values=values, pairs=pairs, counts=counts, utc=timezone.utc, epoch=datetime(1970, 1, 1, tzinfo=timezone.utc))
+            if operation == "compare":
+                if [left < right for left, right in pairs] != [a < b for a, b in zip(counts, reversed(counts))]:
+                    raise AssertionError("Unexpected ordering")
+                stmt = "for left, right in pairs: left < right"
+            else:
+                loop, body = {"parse": ("text in texts", decode), "format": ("raw in counts", fmt), "unix": ("value in values", extract)}[operation]
+                stmt = f"for {loop}: {body}"
+                validation = env.copy()
+                exec(f"results = []\n{stmt}; results.append(result)", validation)
+                if validation["results"] != (texts if operation == "format" else counts):
+                    raise AssertionError(f"{cls.__name__} failed {operation}")
+            return timeit.Timer(stmt, globals=env), len(values)
 
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            jobs = [pool.submit(worker) for _ in range(workers)]
-            results = [job.result() for job in jobs]
-        return sum(count for count, _ in results) / (max(end for _, end in results) - start[0])
+        return _measure_throughput(prepare, workers)
 
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(("operation", "threads", "unit", "implementation", "sample", "ops_per_second", "gil_enabled"))
@@ -315,6 +354,113 @@ def timestamp_benchmark(use_ciso: bool = False) -> None:
                         name = "ciso8601" if use_ciso and operation == "parse" else cls.__name__
                         result = rate(operation, unit, cls, workers)
                         writer.writerow((operation, workers, unit.__name__, name, repeat + 1, round(result), gil_enabled()))
+
+
+def _date_cases() -> Iterator[tuple[str, str, dict[str, str]]]:
+    for style in ("compact", "extended"):
+        plain = "value.isoformat()"
+        if style == "compact":
+            plain += '.replace("-", "")'
+            parse_zoned = "date.fromisoformat(value[:8]), by_code[value[8:]]"
+            format_zoned = 'value[0].isoformat().replace("-", "") + by_zone[value[1]]'
+            format_date = "value.compact()"
+        else:
+            parse_zoned = "date.fromisoformat(value[:10]), ZoneInfo(value[11:-1])"
+            format_zoned = 'value[0].isoformat() + "[" + value[1].key + "]"'
+            format_date = "str(value)"
+        yield f"parse_{style}", "NaiveDate", {"date": "date.fromisoformat(value)", "Date": "Date(value)", "NaiveDate": "NaiveDate(value)"}
+        yield f"parse_{style}", "TZDate", {"date+ZoneInfo": parse_zoned, "Date": "Date(value)", "TZDate": "TZDate(value)"}
+        yield f"format_{style}", "NaiveDate", {"date": plain, "Date": format_date}
+        yield f"format_{style}", "TZDate", {"date+ZoneInfo": format_zoned, "Date": format_date}
+    yield "lookup", "TZ", {"dict": "members[value]", "TZ": "TZ(value)", "TZ.from_code": "TZ.from_code(value)"}
+
+
+def _prepare_date_timer(operation: str, unit: str, implementation: str, expression: str) -> tuple[timeit.Timer, int]:
+    days = [date(2024, 2, 1) + timedelta(days=index) for index in range(32)]
+    zones = [tsx.TZ.UTC, tsx.TZ.RO, tsx.TZ.USNYC, tsx.TZ.AUSYD, tsx.TZ.JP, tsx.TZ.GB, tsx.TZ.IN, tsx.TZ.NZ] * 4
+    members = {tz.code: tz for tz in tsx.TZ}
+    by_code = {tz.code: ZoneInfo(tz.iana_name) for tz in zones}
+    by_zone = {zone: code for code, zone in by_code.items()}
+    codes = [tz.code.encode().decode() for tz in zones]
+    zoned = [(day, by_code[code]) for day, code in zip(days, codes)]
+    texts = []
+    for day, tz in zip(days, zones):
+        text = day.isoformat()
+        if operation.endswith("_compact"):
+            text = text.replace("-", "")
+            if unit == "TZDate":
+                text += tz.code
+        elif unit == "TZDate":
+            text += f"[{tz.iana_name}]"
+        texts.append(text)
+
+    values: list[str] | list[tsx.Date] | list[date] | list[tuple[date, ZoneInfo]]
+    if operation == "lookup":
+        values = codes
+    elif operation.startswith("parse"):
+        values = texts
+    elif implementation == "Date":
+        values = [tsx.Date(text) for text in texts]
+    else:
+        values = days if unit == "NaiveDate" else zoned
+    env = {
+        "values": values,
+        "Date": tsx.Date,
+        "NaiveDate": tsx.NaiveDate,
+        "TZDate": tsx.TZDate,
+        "TZ": tsx.TZ,
+        "date": date,
+        "ZoneInfo": ZoneInfo,
+        "by_code": by_code,
+        "by_zone": by_zone,
+        "members": members,
+    }
+    stmt = f"for value in values: result = {expression}"
+    results: list[str | date | tsx.Date | tuple[date, ZoneInfo]] = []
+    validation = timeit.Timer(f"{stmt}; results.append(result)", globals={**env, "results": results})
+    validation.inner(range(1), perf_counter)  # type: ignore[attr-defined]
+    if operation == "lookup":
+        valid = all(actual is expected for actual, expected in zip(results, zones, strict=True))
+    elif operation.startswith("format"):
+        valid = results == texts
+    elif unit == "NaiveDate":
+        expected_type = date if implementation == "date" else tsx.NaiveDate
+        valid = results == days and all(type(value) is expected_type for value in results)
+    elif implementation == "date+ZoneInfo":
+        valid = results == zoned
+    else:
+        valid = all(isinstance(value, tsx.TZDate) and (value.date, value.zone) == pair for value, pair in zip(results, zoned, strict=True))
+    if not valid:
+        raise AssertionError(f"{implementation} failed {operation} for {unit}")
+    return timeit.Timer(stmt, globals=env), len(values)
+
+
+def date_benchmark() -> None:
+    """Print raw date samples as CSV and compare peak rates with the published run on stderr."""
+    gil_enabled = getattr(sys, "_is_gil_enabled", lambda: True)
+    baseline = ROOT / "docs" / "benchmarks" / "dates.csv"
+    peaks: dict[tuple[str, int, str, str, str], int] = {}
+    if baseline.is_file():
+        with baseline.open(newline="", encoding="utf-8") as source:
+            for row in csv.DictReader(source):
+                key = row["operation"], int(row["threads"]), row["unit"], row["implementation"], row["gil_enabled"]
+                peaks[key] = max(peaks.get(key, 0), int(row["ops_per_second"]))
+
+    writer = csv.writer(sys.stdout, lineterminator="\n")
+    writer.writerow(("operation", "threads", "unit", "implementation", "sample", "ops_per_second", "gil_enabled"))
+    for workers in (1, 30):
+        for operation, unit, expressions in _date_cases():
+            measured = dict.fromkeys(expressions, 0)
+            for repeat in range(6):
+                for name in expressions if repeat % 2 == 0 else reversed(expressions):
+                    prepare = partial(_prepare_date_timer, operation, unit, name, expressions[name])
+                    rate = round(_measure_throughput(prepare, workers))
+                    measured[name] = max(measured[name], rate)
+                    writer.writerow((operation, workers, unit, name, repeat + 1, rate, gil_enabled()))
+            for name, peak in measured.items():
+                reference = peaks.get((operation, workers, unit, name, str(gil_enabled())))
+                if reference:
+                    print(f"{operation} {workers} threads {unit} {name}: {peak:,} ops/s ({peak / reference - 1:+.1%} vs published peak)", file=sys.stderr)
 
 
 def run_diagnostics() -> None:
@@ -428,6 +574,9 @@ class TestPerformance(unittest.TestCase):
             run_diagnostics()
         with self.subTest(suite="API budgets"):
             run_api_budgets()
+
+    def test_date_throughput(self) -> None:
+        date_benchmark()
 
     def test_timestamp_throughput(self) -> None:
         """Print the measurements behind the README charts as CSV."""

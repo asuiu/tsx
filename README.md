@@ -4,7 +4,7 @@
 
 [![Build Status](https://github.com/asuiu/tsx/actions/workflows/python-package.yml/badge.svg?branch=master)](https://github.com/asuiu/tsx/actions/workflows/python-package.yml)
 
-**The fastest ISO 8601 ↔ Unix timestamp conversion in single & multi-threaded Python, ahead of `datetime` and `ciso8601` [(reproducible benchmarks)](#benchmarks).**
+**tsx outperformed `datetime` and `ciso8601` on ISO 8601 → Unix conversion with one and 30 threads [(reproducible benchmarks)](#benchmarks).**
 
 `tsx` provides Unix timestamps in seconds, milliseconds, microseconds and nanoseconds. It parses and formats ISO 8601 timestamps and supports timezone conversion and calendar
 arithmetic. For high throughput, integer timestamp construction, common ISO parsing, formatting and comparisons run in compiled C++ extensions through the Python C
@@ -39,14 +39,14 @@ installation, use `pip install 'tsx<0.4.0'`.
 
 ## Benchmarks
 
-**tsx was fastest at converting between ISO 8601 and Unix timestamps** in seconds, milliseconds and nanoseconds, on both 1 and 30 threads.
-It also extracted Unix integers faster than `datetime`. Comparing two timestamps was nearly a tie.
+**tsx converted ISO 8601 to Unix timestamps at 1.56–2.38× the throughput of `datetime` on one thread and 1.59–2.37× on 30 threads.**
+For Unix → ISO across the same three units (seconds, milliseconds and nanoseconds), the ratios were 4.43–5.71× and 25.95–32.47×, respectively.
 
 ![Throughput relative to datetime with the GIL disabled, by timestamp unit and thread count.](docs/benchmarks/datetime.svg)
 
 ![Throughput relative to ciso8601 for ISO to Unix and datetime for the other three operations, after ciso8601 enabled the GIL.](docs/benchmarks/ciso8601.svg)
 
-*For ISO → Unix, tsx was 1.52–2.35× faster than `ciso8601` even on one thread. Importing `ciso8601` 2.4.1 enabled the GIL, limiting multithreaded performance.*
+*On one thread, tsx achieved 1.44–2.26× the throughput of `ciso8601` for ISO → Unix. Importing `ciso8601` 2.4.1 enabled the GIL.*
 
 [Full results and methodology](testsPerformance/README.md#readme-benchmarks)
 
@@ -520,7 +520,7 @@ Trusted Publisher for owner `asuiu`, repository `tsx`, workflow `python-package.
 See [PyPI Trusted Publishing](https://docs.pypi.org/trusted-publishers/adding-a-publisher/).
 
 Set the version in `pyproject.toml` and update [CHANGELOG.md](https://github.com/asuiu/tsx/blob/master/CHANGELOG.md). After the changes land on the default branch and pass CI, push
-the matching version tag. For version 0.4.1, use `v0.4.1`. A successful tag run publishes the wheels and source distribution to PyPI.
+the matching version tag. For version 0.5.0, use `v0.5.0`. A successful tag run publishes the wheels and source distribution to PyPI.
 
 To build a source archive and a wheel locally, run this command from the repository root. uv installs the build tools from `pyproject.toml` using `uv.lock`.
 

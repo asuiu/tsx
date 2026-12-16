@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- Added `Date`, `NaiveDate` and `TZDate` with native parsing and formatting for compact keys and calendar dates with IANA time zone names.
+- Added the `TZ` catalog with short codes, IANA names and CLDR identifiers.
+- Added `as_date()` and `as_tz_date()` to convert timestamps to local calendar dates.
+
 ## 0.4.1
 
 - Added native Linux x86-64 wheels for PyPy 3.12 and GraalPy 3.12 and 3.13.
