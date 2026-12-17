@@ -83,7 +83,7 @@ def render(stem: str) -> None:
         bargap=0.30,
         title=dict(text=f"<b>Peak throughput relative to {title}</b>", x=0.04, y=0.97, font_size=20),
         font=dict(family="Arial, sans-serif", size=14, color="#26374a"),
-        margin=dict(l=115, r=34, t=100, b=143),
+        margin=dict(l=115, r=50, t=100, b=143),
         legend=dict(orientation="h", x=0, y=-0.14),
     )
     fig.add_annotation(

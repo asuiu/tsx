@@ -12,7 +12,7 @@ import re
 import warnings
 from abc import ABC, ABCMeta, abstractmethod
 from collections.abc import Iterable
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta, timezone
 from datetime import tzinfo as dt_tzinfo
 from functools import total_ordering
 from inspect import Parameter, Signature
@@ -21,6 +21,7 @@ from operator import index
 from time import time_ns
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, Literal, Optional, Self, SupportsIndex, Tuple, Type, Union, cast, final, override
+from zoneinfo import ZoneInfo
 
 try:
     from pydantic_core.core_schema import general_plain_validator_function as pydantic_general_plain_validator_function
@@ -51,6 +52,35 @@ from ._timestamp_native import (  # pylint: disable=no-name-in-module
     _TimestampConstructorS,
     _TimestampConstructorUs,
 )
+from .dates import NaiveDate, TZDate
+from .tz import TZ, _resolve_tz
+
+
+def _expand_zone_code(tz: str) -> ZoneInfo | str:
+    if isinstance(tz, TZ):
+        return tz.zone
+    # Preserve pytz semantics for existing names, including codes such as GB and NZ.
+    if "/" not in tz and tz not in pytz.all_timezones_set:
+        try:
+            return TZ.from_code(tz).zone  # pylint: disable=not-callable
+        except ValueError:
+            pass
+    return tz
+
+
+def _timestamp_zone(tz: str) -> dt_tzinfo:
+    zone = _expand_zone_code(tz)
+    return pytz.timezone(zone) if isinstance(zone, str) else zone
+
+
+def _localize(naive: datetime, tz: dt_tzinfo | str) -> datetime:
+    if tz is None:
+        raise TypeError("tzinfo cannot be None")
+    if isinstance(tz, str):
+        tz = _expand_zone_code(tz)
+        if isinstance(tz, str):
+            return pytz.timezone(tz).localize(naive)
+    return naive.replace(tzinfo=tz)
 
 
 def _native_method[F](signature: F) -> F:
@@ -326,13 +356,8 @@ class BaseTS(ABC, metaclass=ABCMeta):
         cls, y: int, m: int = 1, d: int = 1, hh: int = 0, mm: int = 0, ss: int = 0, ms: int = 0, us: int = 0, ns: int = 0, tzinfo: dt_tzinfo | str = timezone.utc
     ) -> Self:
         total_us = ms * 1000 + us
-        if isinstance(tzinfo, str):
-            tzinfo = pytz.timezone(tzinfo)
-            naive_dt = datetime(y, m, d, hh, mm, ss, total_us)
-            dt = tzinfo.localize(naive_dt)
-        else:
-            assert isinstance(tzinfo, dt_tzinfo)
-            dt = datetime(y, m, d, hh, mm, ss, total_us, tzinfo=tzinfo)
+        naive_dt = datetime(y, m, d, hh, mm, ss, total_us)
+        dt = _localize(naive_dt, tzinfo)
         if ns != 0:
             f = dt.timestamp()
             f += ns / 1e9
@@ -473,6 +498,26 @@ class BaseTS(ABC, metaclass=ABCMeta):
         """
         raise NotImplementedError()
 
+    def _local_date(self, tz: dt_tzinfo) -> date:
+        # Keep the last fractional second before midnight on its original day, including before 1970.
+        seconds = int(self) // self.UNITS_IN_SEC if isinstance(self, iBaseTS) else math.floor(self.timestamp())
+        return (EPOCH_DT_UTC + timedelta(seconds=seconds)).astimezone(tz).date()
+
+    def as_date(self, tz: dt_tzinfo | str = UTC) -> NaiveDate:
+        """Return the calendar date in the requested zone, discarding the zone."""
+        if isinstance(tz, str):
+            tz = _expand_zone_code(tz)
+            if isinstance(tz, str):
+                tz = ZoneInfo(tz)
+        day = self._local_date(tz)
+        return NaiveDate(day.year, day.month, day.day)
+
+    def as_tz_date(self, tz: TZ | str | ZoneInfo) -> TZDate:
+        """Return the zoned calendar day containing this instant."""
+        zone = _resolve_tz(tz)
+        day = self._local_date(zone.zone)
+        return TZDate.from_date(day, zone)
+
     def as_dt(self, tz: dt_tzinfo | str = timezone.utc) -> datetime:
         """
         Returns an "aware" datetime object in UTC by default
@@ -480,7 +525,7 @@ class BaseTS(ABC, metaclass=ABCMeta):
         ts = float(self.timestamp())
         try:
             if isinstance(tz, str):
-                tz = pytz.timezone(tz)
+                tz = _timestamp_zone(tz)
             dt = datetime.fromtimestamp(ts, tz=timezone.utc)
             if tz != timezone.utc:
                 dt = dt.astimezone(tz)
@@ -750,8 +795,6 @@ class TS(BaseTS, float):
         return s
 
     def as_iso_tz(self, tz: dt_tzinfo | str) -> str:
-        if isinstance(tz, str):
-            tz = pytz.timezone(tz)
         dt = self.as_dt(tz=tz)
         s = dt.isoformat()
         s = s.replace("+00:00", "Z")
@@ -1288,13 +1331,8 @@ class iBaseTS(BaseTS, int):
     def from_parts(
         cls, y: int, m: int = 1, d: int = 1, hh: int = 0, mm: int = 0, ss: int = 0, ms: int = 0, us: int = 0, ns: int = 0, tzinfo: dt_tzinfo | str = timezone.utc
     ) -> Self:
-        if isinstance(tzinfo, str):
-            tzinfo = pytz.timezone(tzinfo)
-            naive_dt = datetime(y, m, d, hh, mm, ss, 0)
-            dt = tzinfo.localize(naive_dt)
-        else:
-            assert isinstance(tzinfo, dt_tzinfo)
-            dt = datetime(y, m, d, hh, mm, ss, 0, tzinfo=tzinfo)
+        naive_dt = datetime(y, m, d, hh, mm, ss, 0)
+        dt = _localize(naive_dt, tzinfo)
 
         i = round(dt.timestamp()) * cls.UNITS_IN_SEC
 
@@ -1495,7 +1533,7 @@ class iTS(_TimestampConstructorS, iBaseTS):
         if tz is timezone.utc:
             return datetime.fromtimestamp(self, tz=timezone.utc)
         if isinstance(tz, str):
-            tz = pytz.timezone(tz)
+            tz = _timestamp_zone(tz)
         assert isinstance(tz, dt_tzinfo)
         utc_dt = datetime.fromtimestamp(int(self), tz=timezone.utc)
         if tz != timezone.utc:
@@ -1537,7 +1575,7 @@ class iTSms(_TimestampConstructorMs, iBaseTS):
         if tz is timezone.utc:
             return utc_dt
         if isinstance(tz, str):
-            tz = pytz.timezone(tz)
+            tz = _timestamp_zone(tz)
         assert isinstance(tz, dt_tzinfo)
         return utc_dt.astimezone(tz)
 
@@ -1588,7 +1626,7 @@ class iTSus(_TimestampConstructorUs, iBaseTS):
         if tz is timezone.utc:
             return utc_dt
         if isinstance(tz, str):
-            tz = pytz.timezone(tz)
+            tz = _timestamp_zone(tz)
         assert isinstance(tz, dt_tzinfo)
         return utc_dt.astimezone(tz)
 

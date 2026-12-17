@@ -1,4 +1,6 @@
 include tsx/py.typed
+include tsx/_date_native.cpp
+include tsx/_date_native.pyi
 include tsx/_timestamp_native.pyi
 include tsx/_timestamp_native.cpp
 include tsx/_iso_native.cpp
