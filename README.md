@@ -4,7 +4,7 @@
 
 [![Build Status](https://github.com/asuiu/tsx/actions/workflows/python-package.yml/badge.svg?branch=master)](https://github.com/asuiu/tsx/actions/workflows/python-package.yml)
 
-**tsx outperformed `datetime` and `ciso8601` on ISO 8601 → Unix conversion with one and 30 threads [(reproducible benchmarks)](#benchmarks).**
+**tsx outperforms `datetime` and `ciso8601` on ISO-8601 → Unix-timestamp conversion on single-threading and multi-treading [(reproducible benchmarks)](#benchmarks).**
 
 `tsx` provides Unix timestamps in seconds, milliseconds, microseconds and nanoseconds. It parses and formats ISO 8601 timestamps and supports timezone conversion and calendar
 arithmetic. For high throughput, integer timestamp construction, common ISO parsing, formatting and comparisons run in compiled C++ extensions through the Python C
@@ -39,16 +39,21 @@ installation, use `pip install 'tsx<0.4.0'`.
 
 ## Benchmarks
 
-**tsx converted ISO 8601 to Unix timestamps at 1.56–2.38× the throughput of `datetime` on one thread and 1.59–2.37× on 30 threads.**
-For Unix → ISO across the same three units (seconds, milliseconds and nanoseconds), the ratios were 4.43–5.71× and 25.95–32.47×, respectively.
+**tsx speedup for Unix timestamps in seconds (`iTS`).** A 2× speedup means tsx processes twice as many timestamps per second.
 
-![Throughput relative to datetime with the GIL disabled, by timestamp unit and thread count.](docs/benchmarks/datetime.svg)
+| Operation | Compared with | Speedup (1 thread) | Speedup (30 threads) |
+| --- | --- | ---: | ---: |
+| ISO 8601 → Unix | `datetime` | **1.56× faster** | **1.59× faster** |
+| ISO 8601 → Unix | `ciso8601` + integer conversion | **1.44× faster** | **17.31× faster** |
+| Unix → ISO 8601 | `datetime` | **4.43× faster** | **32.47× faster** |
 
-![Throughput relative to ciso8601 for ISO to Unix and datetime for the other three operations, after ciso8601 enabled the GIL.](docs/benchmarks/ciso8601.svg)
+*tsx and `datetime` ran with the GIL disabled. Importing `ciso8601` 2.4.1 enabled the GIL for its run, limiting parallelism on 30 threads.*
 
-*On one thread, tsx achieved 1.44–2.26× the throughput of `ciso8601` for ISO → Unix. Importing `ciso8601` 2.4.1 enabled the GIL.*
+[![Throughput relative to datetime with the GIL disabled, by timestamp unit and thread count.](https://raw.githubusercontent.com/asuiu/tsx/master/docs/benchmarks/datetime.svg)](https://github.com/asuiu/tsx/blob/master/docs/benchmarks/datetime.svg)
 
-[Full results and methodology](testsPerformance/README.md#readme-benchmarks)
+[![Throughput relative to ciso8601 for ISO to Unix and datetime for the other three operations, with the GIL enabled for the baselines.](https://raw.githubusercontent.com/asuiu/tsx/master/docs/benchmarks/ciso8601.svg)](https://github.com/asuiu/tsx/blob/master/docs/benchmarks/ciso8601.svg)
+
+[Full results and methodology](https://github.com/asuiu/tsx/blob/master/testsPerformance/README.md#readme-benchmarks)
 
 ## Usage
 
